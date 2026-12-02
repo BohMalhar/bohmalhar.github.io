@@ -1,8 +1,8 @@
-const CACHE = 'bohmalhar-v3';
+const CACHE = 'bohmalhar-v4';
 const SHELL = [
-  './', './index.html', './model.js', './auth.js?v=3', './app.js?v=3', './styles.css?v=3', './gym-hero.jpg',
+  './', './index.html', './model.js', './auth.js?v=3', './app.js?v=4', './styles.css?v=4', './gym-hero.jpg',
   './manifest.webmanifest', './icon-192.png', './icon-512.png',
-  './type.css', './dm-sans.woff2', './manrope.woff2',
+  './type.css', './dm-sans.woff2', './manrope.woff2', './avatar-guilherme.png', './avatar-suelen.png',
   ...['bench-press', 'dumbbells', 'pec-deck', 'cable', 'pulldown', 'cable-row',
     'leg-press', 'leg-extension', 'leg-curl', 'barbell', 'incline-bench', 'hip-thrust',
     'calf-raise'].map(name => './gear-' + name + '.jpg')

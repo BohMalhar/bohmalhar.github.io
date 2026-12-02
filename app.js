@@ -55,6 +55,15 @@ let draft;
 let registration;
 let announced = new Map();
 let access = readAccess();
+const portraits = new Map([
+  ['guilherme', './avatar-guilherme.png'],
+  ['suelen', './avatar-suelen.png']
+]);
+const portraitByLogin = new Map([
+  ['f2047cce8b94296694f72b170efe4eee1b8e7304b64ffc94519cb92a6ad2c5d5', 'guilherme'],
+  ['7ad1c75970b7ce3c44a2d3e6e7dce4e7202411de0ef6fa03e3ac283c630dd950', 'suelen']
+]);
+let accountPortraits = await loadAccountPortraits(access);
 
 const profile = () => state.profiles[state.active];
 const canUseProfile = index => access ? access.remembered.includes(index) : hasLocalData;
@@ -63,8 +72,27 @@ const sharedProfile = () => access?.remembered.includes(state.active) && access.
 const selectedPlan = () => profile().plans[previewIndex ?? profile().next];
 const initials = name => name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
 
+async function loadAccountPortraits(data) {
+  if (!data || !globalThis.crypto?.subtle) return [];
+  return Promise.all(data.accounts.map(async account => {
+    if (!account) return '';
+    try {
+      const input = new TextEncoder().encode('bohmalhar:avatar:' + account.login);
+      const digest = await crypto.subtle.digest('SHA-256', input);
+      const identifier = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      return portraits.get(portraitByLogin.get(identifier)) || '';
+    } catch { return ''; }
+  }));
+}
+
+function defaultPortrait(person, index) {
+  const firstName = person.name.trim().split(/\s+/, 1)[0].toLocaleLowerCase('pt-BR');
+  return accountPortraits[index] || portraits.get(firstName) || '';
+}
+
 function avatar(person, index) {
-  const content = person.photo ? '<img alt="" src="' + esc(person.photo) + '">' : esc(initials(person.name));
+  const photo = person.photo || defaultPortrait(person, index);
+  const content = photo ? '<img alt="" src="' + esc(photo) + '">' : esc(initials(person.name));
   return '<span class="avatar avatar-' + index + '" aria-hidden="true">' + content + '</span>';
 }
 
@@ -483,7 +511,8 @@ function profilesDialog() {
     + (canUseProfile(i) ? glyph('edit', 'Editar ' + person.name, 'edit-profile', 'data-index="' + i + '"') : '') + '</div>').join('')
     + '</div><div class="button-row">' + (canUseProfile(state.active) ? action('Dados e preferências', 'settings', { iconName: 'settings' }) : '')
     + (!access && hasLocalData ? action('Configurar meu login', 'configure-access', { style: 'primary' }) : '')
-    + (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' })) + '</div>');
+    + (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
+    + (access?.remembered.includes(state.active) ? action('Sair da minha conta', 'logout') : '') + '</div>');
 }
 
 function accessFields(index) {
@@ -566,6 +595,7 @@ async function signIn(form, data) {
       return;
     }
     access = readAccess();
+    accountPortraits = await loadAccountPortraits(access);
     closeDialog();
     previewIndex = planIndex = null;
     historyKey = '';
@@ -591,8 +621,9 @@ const select = (label, name, options, selected) => '<label>' + label + '<select 
     + (value === selected ? ' selected' : '') + '>' + esc(text) + '</option>').join('') + '</select></label>';
 const area = (label, name, value) => '<label>' + label + '<textarea name="' + name + '" rows="2" maxlength="1000">'
   + esc(value) + '</textarea></label>';
-const photoInput = (label, photo) => '<label>' + label + '<input type="file" name="photo" accept="image/*"></label>'
-  + (photo ? '<label class="check"><input type="checkbox" name="removePhoto"> Remover foto atual</label>' : '');
+const photoInput = (label, photo, removeLabel = 'Remover foto atual') =>
+  '<label>' + label + '<input type="file" name="photo" accept="image/*"></label>'
+  + (photo ? '<label class="check"><input type="checkbox" name="removePhoto"> ' + removeLabel + '</label>' : '');
 const gearOptions = { auto: 'Sugerir pelo exercício', none: 'Sem imagem de referência', ...model.GEAR };
 
 function exerciseForm(index) {
@@ -621,7 +652,9 @@ function exerciseForm(index) {
 function profileForm(index) {
   const person = state.profiles[index];
   openDialog('Editar perfil', '<form class="edit-form" data-form="profile" data-index="' + index + '">'
-    + input('Nome', 'name', person.name, 'required maxlength="32"') + photoInput('Foto do perfil', person.photo)
+    + '<div class="profile-photo-preview">' + avatar(person, index) + '</div>'
+    + input('Nome', 'name', person.name, 'required maxlength="32"')
+    + photoInput('Foto do perfil', person.photo, defaultPortrait(person, index) ? 'Voltar à figurinha padrão' : undefined)
     + action('Salvar perfil', 'submit', { style: 'primary', type: 'submit' }) + '</form>');
 }
 
@@ -737,6 +770,19 @@ const handlers = {
   'profile-switch': (_, index) => { closeDialog(); setProfile(index); },
   'edit-profile': (_, index) => { if (canUseProfile(index)) profileForm(index); },
   'configure-access': () => accessForm(state.active),
+  logout: () => {
+    const next = readAccess();
+    if (!next?.remembered.includes(state.active)) return;
+    next.remembered = next.remembered.filter(index => index !== state.active);
+    try {
+      localStorage.setItem(ACCOUNT_STORAGE, JSON.stringify(next));
+      access = next;
+      previewIndex = planIndex = null;
+      draft = null;
+      closeDialog();
+      switchTab('train');
+    } catch { toast('Não foi possível encerrar o acesso neste navegador.'); }
+  },
   sharing: sharingDialog,
   'sharing-toggle': () => {
     const next = readAccess();
@@ -1155,9 +1201,19 @@ function connectionStatus() {
 window.addEventListener('online', connectionStatus);
 window.addEventListener('offline', connectionStatus);
 document.addEventListener('visibilitychange', refreshTimers);
-window.addEventListener('storage', event => {
+window.addEventListener('storage', async event => {
   if ([ACCOUNT_STORAGE, LEGACY_ACCOUNT_STORAGE].includes(event.key)) {
-    access = readAccess();
+    const next = readAccess();
+    access = next;
+    const nextPortraits = await loadAccountPortraits(next);
+    if (access !== next) return;
+    accountPortraits = nextPortraits;
+    if (!canUseProfile(state.active)) {
+      tab = 'train';
+      viewedProfile = previewIndex = planIndex = null;
+      historyKey = '';
+      draft = null;
+    }
     closeDialog();
     render();
     return;

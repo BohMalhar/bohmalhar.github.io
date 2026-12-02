@@ -230,6 +230,7 @@ dialog > p { margin-bottom: 13px; }
 .profile-list { margin-bottom: 14px; }
 .profile-line { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 7px; border: 1px solid var(--line); border-radius: 12px; }
 .profile-line .person-name { white-space: normal; justify-self: stretch; }
+.profile-photo-preview .avatar { width: 74px; height: 74px; border-radius: 16px; font-size: 1.3rem; }
 .choice-list .btn { justify-content: start; text-align: left; }
 .edit-form label { display: grid; gap: 5px; color: var(--muted); font-weight: 750; font-size: .9rem; min-width: 0; }
 .edit-form .btn { justify-self: start; }
