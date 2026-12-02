@@ -515,23 +515,25 @@ function profilesDialog() {
     + (access?.remembered.includes(state.active) ? action('Sair da minha conta', 'logout') : '') + '</div>');
 }
 
-function accessFields(index) {
+function accessFields(index, loginHint = '') {
   const account = index === null ? null : access?.accounts[index];
   const creating = index !== null && !account;
   const person = state.profiles[index];
   const name = person && !/^Perfil [12]$/.test(person.name) ? person.name : '';
+  const canAddProfile = index === null && access?.accounts.some(account => !account);
   return '<form class="edit-form" method="post" data-form="access" data-create="' + creating + '" data-account="' + (index ?? '') + '">'
     + (creating ? '<p class="muted">No primeiro acesso, escolha o login e a senha deste perfil.</p>'
       + input('Nome do perfil (opcional)', 'name', name, 'autocomplete="nickname" maxlength="32"') : '')
-    + input('Login', 'login', account?.login || '', 'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required' + (account ? ' readonly' : ''))
+    + input('Login', 'login', account?.login || loginHint, 'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required' + (account ? ' readonly' : ''))
     + input('Senha', 'password', '', 'type="password" maxlength="256" required '
       + (creating ? 'autocomplete="new-password" minlength="6"' : 'autocomplete="current-password"'))
     + '<p class="muted">O acesso fica lembrado neste aparelho.</p>'
-    + action('Entrar', 'submit', { type: 'submit', style: 'primary' }) + '</form>';
+    + action(creating ? 'Configurar e entrar' : 'Entrar', 'submit', { type: 'submit', style: 'primary' })
+    + (canAddProfile ? action('Configurar outro perfil', 'add-profile') : '') + '</form>';
 }
 
-function accessForm(index) {
-  openDialog(access?.accounts[index] ? 'Entrar no perfil' : 'Primeiro acesso', accessFields(index));
+function accessForm(index, loginHint = '') {
+  openDialog(access?.accounts[index] ? 'Entrar no perfil' : 'Primeiro acesso', accessFields(index, loginHint));
 }
 
 function sharingDialog() {
@@ -544,12 +546,13 @@ function sharingDialog() {
 
 async function signIn(form, data) {
   const current = readAccess() || emptyAccess();
-  const creating = form.dataset.create === 'true';
+  const setupForm = form.dataset.create === 'true';
   const login = String(data.get('login') || '').trim().toLowerCase();
   const password = String(data.get('password') || '');
   const name = String(data.get('name') || '').trim();
   const slot = form.dataset.account === '' ? null : Number(form.dataset.account);
   const existing = current.accounts.findIndex(account => account?.login === login);
+  const creating = existing < 0 && setupForm;
   const index = creating ? slot : existing;
   const submit = form.querySelector('button[type="submit"]');
   submit.disabled = true;
@@ -559,23 +562,26 @@ async function signIn(form, data) {
       toast('Use um login de 3 a 32 caracteres com letras, números, ponto, hífen ou sublinhado.');
       return;
     }
-    if (creating && (![0, 1].includes(slot) || current.accounts[slot])) {
-      toast('Este perfil já foi configurado. Abra o menu de perfis para entrar.');
+    if (existing < 0 && !setupForm) {
+      const available = current.accounts.indexOf(null);
+      if (available >= 0) accessForm(available, login);
+      toast('Este login ainda não foi cadastrado neste aparelho.');
       return;
     }
-    if (creating && existing >= 0) {
-      toast('Este login já pertence ao outro perfil.');
+    if (creating) {
+      if (![0, 1].includes(index) || current.accounts[index]) {
+        toast('Este perfil já foi configurado. Abra o menu de perfis para entrar.');
+        return;
+      }
+      if (password.length < 6 || password.length > 256 || name.length > 32) {
+        toast('Use uma senha de pelo menos 6 caracteres.');
+        return;
+      }
+      current.accounts[index] = await createAccount(login, password);
+    } else if (!await checkPassword(current.accounts[index], password)) {
+      toast('A senha não confere para este login neste aparelho.');
       return;
     }
-    if (creating && (password.length < 6 || password.length > 256 || name.length > 32)) {
-      toast('Use uma senha de pelo menos 6 caracteres.');
-      return;
-    }
-    if (!creating && ((slot !== null && slot !== index) || !await checkPassword(current.accounts[index], password))) {
-      toast('Confira o login e a senha.');
-      return;
-    }
-    if (creating) current.accounts[index] = await createAccount(login, password);
     if (!form.isConnected || (dialog.contains(form) && !dialog.open)) return;
     if (previous !== localStorage.getItem(ACCOUNT_STORAGE)) {
       toast('Os acessos foram atualizados em outra aba. Tente novamente.');
@@ -770,6 +776,10 @@ const handlers = {
   'profile-switch': (_, index) => { closeDialog(); setProfile(index); },
   'edit-profile': (_, index) => { if (canUseProfile(index)) profileForm(index); },
   'configure-access': () => accessForm(state.active),
+  'add-profile': () => {
+    const available = access?.accounts.indexOf(null) ?? -1;
+    if (available >= 0) accessForm(available);
+  },
   logout: () => {
     const next = readAccess();
     if (!next?.remembered.includes(state.active)) return;
@@ -978,7 +988,7 @@ handlers['restore-confirm'] = () => {
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || button.type === 'submit' || button.disabled) return;
-  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'close'].includes(button.dataset.action)) return;
+  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'add-profile', 'close'].includes(button.dataset.action)) return;
   handlers[button.dataset.action]?.(button, Number(button.dataset.index));
 });
 document.querySelector('#brand').addEventListener('click', () => switchTab('train'));
