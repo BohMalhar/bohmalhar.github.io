@@ -1,5 +1,6 @@
 import * as model from './model.js';
-import { ACCOUNT_STORAGE, checkPassword, readAccess, validSetup } from './auth.js';
+import { ACCOUNT_STORAGE, LEGACY_ACCOUNT_STORAGE, checkPassword, createAccount, emptyAccess,
+  readAccess, validLogin } from './auth.js?v=3';
 
 const STORAGE = 'bohmalhar.v1';
 const main = document.querySelector('#main');
@@ -30,10 +31,12 @@ const glyph = (name, label, actionName, data = '') =>
   + '" data-action="' + actionName + '" ' + data + '>' + icon(name) + '</button>';
 
 let state;
+let hasLocalData = false;
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE));
   if (saved && !model.validBackup(saved)) throw new Error('Invalid storage');
   state = saved || model.initialState();
+  hasLocalData = Boolean(saved);
 } catch {
   state = model.initialState();
   notice.textContent = 'Os dados anteriores não puderam ser carregados.';
@@ -43,6 +46,7 @@ let tab = 'train';
 let planIndex = null;
 let previewIndex = null;
 let historyKey = '';
+let viewedProfile = null;
 let calendarDate = new Date();
 let toastTimeout;
 let audio;
@@ -51,10 +55,11 @@ let draft;
 let registration;
 let announced = new Map();
 let access = readAccess();
-let activationFile;
 
 const profile = () => state.profiles[state.active];
-const canUseProfile = index => !access || access.remembered.includes(index);
+const canUseProfile = index => access ? access.remembered.includes(index) : hasLocalData;
+const sharedProfile = () => access?.remembered.includes(state.active) && access.shared[1 - state.active]
+  ? 1 - state.active : null;
 const selectedPlan = () => profile().plans[previewIndex ?? profile().next];
 const initials = name => name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
 
@@ -81,6 +86,7 @@ function save(change) {
     if (!model.validBackup(next)) throw new Error('Invalid change');
     localStorage.setItem(STORAGE, JSON.stringify(next));
     state = next;
+    hasLocalData = true;
     return true;
   } catch {
     toast('Não foi possível salvar. Verifique o espaço ou as permissões do navegador.');
@@ -90,6 +96,8 @@ function save(change) {
 
 function switchTab(next) {
   tab = next;
+  viewedProfile = null;
+  historyKey = '';
   if (next === 'plans') planIndex = null;
   render();
   window.scrollTo(0, 0);
@@ -104,6 +112,7 @@ function setProfile(index) {
   if (!save(data => { data.active = index; })) return;
   planIndex = previewIndex = null;
   historyKey = '';
+  viewedProfile = null;
   draft = null;
   render();
 }
@@ -320,11 +329,11 @@ function plansView() {
     ${plan.items.length ? action('Usar esta ficha', 'use-plan') : ''}</div></section>`;
 }
 
-function monthView() {
+function monthView(history) {
   const first = new Date(calendarDate.getFullYear(), calendarDate.getMonth(), 1);
   const blank = (first.getDay() + 6) % 7;
   const end = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const days = new Set(profile().history.map(entry => model.dayKey(entry.finished)));
+  const days = new Set(history.map(entry => model.dayKey(entry.finished)));
   const title = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(first);
   return '<section class="panel calendar"><div class="section-head"><h2>' + title + '</h2><div class="button-row">'
     + glyph('back', 'Mês anterior', 'calendar', 'data-direction="-1"') + glyph('chevron', 'Próximo mês', 'calendar', 'data-direction="1"')
@@ -343,9 +352,9 @@ function chartSample(entries, limit = 8) {
     entries[Math.round(index * (entries.length - 1) / (limit - 1))]);
 }
 
-function weightPanel() {
-  const entries = profile().weights || [];
-  const goal = profile().weightGoal;
+function weightPanel(person, readOnly) {
+  const entries = person.weights || [];
+  const goal = person.weightGoal;
   const latest = entries.at(-1);
   const difference = latest && latest.kg - entries[0].kg;
   const domain = entries.map(entry => entry.kg);
@@ -355,9 +364,9 @@ function weightPanel() {
   const relative = kg => (kg - min) * 100 / (max - min);
   const series = chartSample(entries);
   return `<section class="panel trend weights-card">
-    <div class="section-head"><h2>Peso corporal</h2><div class="button-row">
+    <div class="section-head"><h2>Peso corporal</h2>${readOnly ? '' : `<div class="button-row">
       ${action('Registrar peso', 'add-weight', { style: 'primary', iconName: 'plus' })}
-      ${action(goal ? 'Editar meta' : 'Definir meta', 'weight-goal')}</div></div>
+      ${action(goal ? 'Editar meta' : 'Definir meta', 'weight-goal')}</div>`}</div>
     <div class="metrics">
       <div><span>Último peso</span><strong>${latest ? number.format(latest.kg) + ' kg' : '—'}</strong></div>
       <div><span>Desde o primeiro registro</span><strong>${entries.length > 1 ? (difference > 0 ? '+' : '') + number.format(difference) + ' kg' : '—'}</strong></div>
@@ -372,7 +381,8 @@ function weightPanel() {
       <p class="muted chart-caption">Peso em kg${goal ? ' · linha pontilhada indica a meta' : ''}${entries.length > series.length ? ' · amostra de ' + series.length + ' registros' : ''}.</p>
       <details class="measurements"><summary>Todos os registros de peso (${entries.length})</summary>${entries.slice().reverse().map(entry =>
         '<div class="measure-row"><span>' + formatDay.format(new Date(entry.date + 'T12:00:00')) + '</span><strong>'
-        + number.format(entry.kg) + ' kg</strong>' + glyph('edit', 'Editar registro', 'edit-weight', 'data-date="' + esc(entry.date) + '"')
+        + number.format(entry.kg) + ' kg</strong>'
+        + (readOnly ? '' : glyph('edit', 'Editar registro', 'edit-weight', 'data-date="' + esc(entry.date) + '"'))
         + '</div>').join('')}</details>` : '<p class="muted chart-caption">O gráfico aparece após o primeiro registro.</p>'}
   </section>`;
 }
@@ -402,24 +412,35 @@ function activityPanel(entries) {
     <p class="muted chart-caption">Treinos por mês · últimos seis meses</p></section>`;
 }
 
+function historyProfile() {
+  const index = sharedProfile();
+  return index !== null && viewedProfile === index ? state.profiles[index] : profile();
+}
+
 function historyView() {
-  const entries = profile().history;
+  const person = historyProfile();
+  const readOnly = person !== profile();
+  const entries = person.history;
   const options = new Map();
   for (const session of entries) for (const item of session.items) {
     if (item.logs.length && !options.has(model.exerciseKey(item))) options.set(model.exerciseKey(item), item);
   }
   const selected = options.get(historyKey) || options.values().next().value;
-  const trend = selected ? model.results(profile(), selected).reverse() : [];
+  const trend = selected ? model.results(person, selected).reverse() : [];
   const chartTrend = chartSample(trend);
   const max = Math.max(1, ...trend.flatMap(entry => entry.sets.map(set => set.weight)));
-  return `<div class="intro"><h1>Evolução<span>.</span></h1><p>Histórico de ${esc(profile().name)}.</p></div>
-    ${weightPanel()}
+  const other = sharedProfile();
+  return `<div class="section-head history-head intro"><div><h1>Evolução<span>.</span></h1><p>Histórico de ${esc(person.name)}${readOnly ? ' · somente leitura' : ''}</p></div>
+    <div class="button-row">${readOnly ? action('Minha evolução', 'own-evolution', { iconName: 'back' })
+      : (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
+        + (access ? action('Compartilhamento', 'sharing', { iconName: 'settings' }) : '')}</div></div>
+    ${weightPanel(person, readOnly)}
     ${activityPanel(entries)}
     <div class="chart-spacer"></div>
     <div class="history-grid"><section class="panel records"><h2>Sessões registradas</h2>
       ${entries.length ? entries.map((entry, i) => '<button type="button" class="exercise-row" data-action="history-detail" data-index="' + i + '"><span class="item-number">' + esc(entry.key) + '</span><span class="row-name"><strong>' + esc(entry.name) + '</strong><small>' + formatDay.format(entry.finished) + '</small></span><span class="row-meta">' + Math.max(1, Math.round((entry.finished - entry.started) / 60000)) + ' min</span>' + icon('chevron') + '</button>').join('')
       : '<div class="blank">As sessões aparecem aqui após o primeiro treino concluído.</div>'}
-    </section><aside>${monthView()}</aside></div>
+    </section><aside>${monthView(entries)}</aside></div>
     ${selected ? `<section class="panel trend"><div class="section-head"><h2>Carga por exercício</h2>
         <label><span class="visually-hidden">Exercício</span><select id="history-exercise">${[...options].map(([key, item]) => '<option value="' + esc(key) + '"' + (item === selected ? ' selected' : '') + '>' + esc(item.name + (item.equipment ? ' · ' + item.equipment : '') + ' · ' + model.UNITS[item.unit]) + '</option>').join('')}</select></label></div>
         <p class="muted">Maior carga por sessão · ${esc(model.UNITS[selected.unit])}${trend.length > chartTrend.length ? ' · amostra de ' + chartTrend.length + ' sessões' : ''}</p>
@@ -443,8 +464,8 @@ function render() {
   document.querySelector('#navigation').hidden = !unlocked;
   document.querySelector('.footer button').hidden = !unlocked;
   if (!unlocked) {
-    main.innerHTML = '<section class="panel lock-screen"><h1>Entrar na BohMalhar</h1><p>Acesse seu perfil neste aparelho.</p>'
-      + action('Entrar', 'access', { style: 'primary' }) + '</section>';
+    main.innerHTML = '<section class="panel lock-screen"><h1>Entrar na BohMalhar</h1>'
+      + accessFields(access?.accounts[state.active] ? null : state.active) + '</section>';
     return;
   }
   main.innerHTML = tab === 'plans' ? plansView() : tab === 'history' ? historyView() :
@@ -454,63 +475,90 @@ function render() {
 }
 
 function profilesDialog() {
+  const other = sharedProfile();
   openDialog('Perfis', '<div class="profile-list">' + state.profiles.map((person, i) =>
     '<div class="profile-line">' + avatar(person, i) + '<button type="button" class="text-btn person-name" data-action="profile-switch" data-index="' + i + '">'
-    + esc(person.name) + (!canUseProfile(i) ? ' · Entrar' : state.active === i ? ' ' + icon('check') : '') + '</button>'
+    + esc(person.name) + (!canUseProfile(i) ? (access?.accounts[i] ? ' · Entrar' : ' · Primeiro acesso')
+      : state.active === i ? ' ' + icon('check') : '') + '</button>'
     + (canUseProfile(i) ? glyph('edit', 'Editar ' + person.name, 'edit-profile', 'data-index="' + i + '"') : '') + '</div>').join('')
     + '</div><div class="button-row">' + (canUseProfile(state.active) ? action('Dados e preferências', 'settings', { iconName: 'settings' }) : '')
-    + (!access ? action('Configurar logins', 'configure-access', { style: 'primary' }) : '') + '</div>');
+    + (!access && hasLocalData ? action('Configurar meu login', 'configure-access', { style: 'primary' }) : '')
+    + (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' })) + '</div>');
 }
 
-function configureAccess() {
-  activationFile = null;
-  openDialog('Configurar logins', '<p>Selecione o arquivo privado de ativação. Os dois perfis poderão entrar neste aparelho.</p>'
-    + '<div class="edit-form"><label>Arquivo de ativação<input id="activation-file" type="file" accept=".json,application/json"></label></div>');
+function accessFields(index) {
+  const account = index === null ? null : access?.accounts[index];
+  const creating = index !== null && !account;
+  const person = state.profiles[index];
+  const name = person && !/^Perfil [12]$/.test(person.name) ? person.name : '';
+  return '<form class="edit-form" method="post" data-form="access" data-create="' + creating + '" data-account="' + (index ?? '') + '">'
+    + (creating ? '<p class="muted">No primeiro acesso, escolha o login e a senha deste perfil.</p>'
+      + input('Nome do perfil (opcional)', 'name', name, 'autocomplete="nickname" maxlength="32"') : '')
+    + input('Login', 'login', account?.login || '', 'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required' + (account ? ' readonly' : ''))
+    + input('Senha', 'password', '', 'type="password" maxlength="256" required '
+      + (creating ? 'autocomplete="new-password" minlength="6"' : 'autocomplete="current-password"'))
+    + '<p class="muted">O acesso fica lembrado neste aparelho.</p>'
+    + action('Entrar', 'submit', { type: 'submit', style: 'primary' }) + '</form>';
 }
 
-function accessForm(index = null, configuring = false) {
-  const data = configuring ? activationFile : access;
-  const login = data?.accounts[index]?.login || '';
-  openDialog(configuring ? 'Ativar e entrar' : 'Entrar no perfil',
-    '<form class="edit-form" data-form="access" data-configure="' + configuring + '" data-account="' + (index ?? '') + '">'
-    + input('Login', 'login', login, 'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required' + (index !== null ? ' readonly' : ''))
-    + input('Senha', 'password', '', 'type="password" autocomplete="current-password" maxlength="256" required')
-    + '<p class="muted">O acesso fica lembrado neste navegador, enquanto os dados locais forem mantidos.</p>'
-    + action('Entrar', 'submit', { type: 'submit', style: 'primary' }) + '</form>');
+function accessForm(index) {
+  openDialog(access?.accounts[index] ? 'Entrar no perfil' : 'Primeiro acesso', accessFields(index));
 }
 
-async function selectActivation(file) {
-  if (access) return;
-  try {
-    if (file.size > 8192) throw new Error('Invalid size');
-    const setup = JSON.parse(await file.text());
-    if (!validSetup(setup)) throw new Error('Invalid format');
-    activationFile = { kind: setup.kind, version: 1, accounts: setup.accounts.map(({ name, login, salt, verifier }) =>
-      ({ name, login, salt, verifier })) };
-    accessForm(null, true);
-  } catch { toast('Arquivo de ativação inválido.'); }
+function sharingDialog() {
+  if (!access?.accounts[state.active]) return;
+  const shared = access.shared[state.active];
+  openDialog('Compartilhar minha evolução', '<p>Permita que o outro perfil consulte seu peso, meta, sessões e gráficos neste aparelho.</p>'
+    + '<p class="muted">' + (shared ? 'Compartilhamento ativado.' : 'Compartilhamento desativado.') + '</p>'
+    + action(shared ? 'Desativar compartilhamento' : 'Permitir consulta', 'sharing-toggle', { style: 'primary' }));
 }
 
 async function signIn(form, data) {
-  const configuring = form.dataset.configure === 'true';
-  const credentials = configuring ? activationFile : readAccess();
-  if (!credentials) return;
-  const login = String(data.get('login')).trim().toLowerCase();
-  const index = credentials.accounts.findIndex(account => account.login === login);
-  const specific = form.dataset.account;
+  const current = readAccess() || emptyAccess();
+  const creating = form.dataset.create === 'true';
+  const login = String(data.get('login') || '').trim().toLowerCase();
+  const password = String(data.get('password') || '');
+  const name = String(data.get('name') || '').trim();
+  const slot = form.dataset.account === '' ? null : Number(form.dataset.account);
+  const existing = current.accounts.findIndex(account => account?.login === login);
+  const index = creating ? slot : existing;
   const submit = form.querySelector('button[type="submit"]');
   submit.disabled = true;
   try {
-    if (specific && Number(specific) !== index || !await checkPassword(credentials.accounts[index], String(data.get('password')))) {
+    const previous = localStorage.getItem(ACCOUNT_STORAGE);
+    if (!validLogin(login)) {
+      toast('Use um login de 3 a 32 caracteres com letras, números, ponto, hífen ou sublinhado.');
+      return;
+    }
+    if (creating && (![0, 1].includes(slot) || current.accounts[slot])) {
+      toast('Este perfil já foi configurado. Abra o menu de perfis para entrar.');
+      return;
+    }
+    if (creating && existing >= 0) {
+      toast('Este login já pertence ao outro perfil.');
+      return;
+    }
+    if (creating && (password.length < 6 || password.length > 256 || name.length > 32)) {
+      toast('Use uma senha de pelo menos 6 caracteres.');
+      return;
+    }
+    if (!creating && ((slot !== null && slot !== index) || !await checkPassword(current.accounts[index], password))) {
       toast('Confira o login e a senha.');
       return;
     }
-    if (!dialog.open || !form.isConnected) return;
-    const previous = localStorage.getItem(ACCOUNT_STORAGE);
-    const remembered = Array.from(new Set([...(credentials.remembered || []), index]));
-    localStorage.setItem(ACCOUNT_STORAGE, JSON.stringify({ ...credentials, remembered }));
+    if (creating) current.accounts[index] = await createAccount(login, password);
+    if (!form.isConnected || (dialog.contains(form) && !dialog.open)) return;
+    if (previous !== localStorage.getItem(ACCOUNT_STORAGE)) {
+      toast('Os acessos foram atualizados em outra aba. Tente novamente.');
+      return;
+    }
+    if (!current.remembered.includes(index)) current.remembered.push(index);
+    localStorage.setItem(ACCOUNT_STORAGE, JSON.stringify(current));
     if (!save(next => {
-      if (configuring) credentials.accounts.forEach((account, i) => { next.profiles[i].name = account.name; });
+      if (creating) {
+        const priorName = next.profiles[index].name;
+        next.profiles[index].name = name || (/^Perfil [12]$/.test(priorName) ? login : priorName);
+      }
       next.active = index;
     })) {
       if (previous) localStorage.setItem(ACCOUNT_STORAGE, previous);
@@ -518,10 +566,10 @@ async function signIn(form, data) {
       return;
     }
     access = readAccess();
-    activationFile = null;
     closeDialog();
     previewIndex = planIndex = null;
     historyKey = '';
+    viewedProfile = null;
     draft = null;
     render();
     toast('Perfil aberto neste aparelho.');
@@ -610,7 +658,8 @@ function settingsDialog() {
       <div class="button-row">${action('Exportar dados', 'export')} ${action('Restaurar backup', 'import')}</div>
       <input id="backup-file" type="file" accept=".json,application/json" hidden>
     </section>
-    ${!access ? '<section class="backup">' + action('Configurar logins', 'configure-access') + '</section>' : ''}
+    <section class="backup">${access
+      ? action('Compartilhamento', 'sharing') : action('Configurar meu login', 'configure-access')}</section>
     ${installPrompt ? '<section class="backup">' + action('Instalar no aparelho', 'install') + '</section>' : ''}`);
 }
 
@@ -631,7 +680,8 @@ function considerFinish() {
 }
 
 function historyDetail(index) {
-  const entry = profile().history[index];
+  const entry = historyProfile().history[index];
+  if (!entry) return;
   openDialog(entry.name, '<p>' + formatDay.format(entry.finished) + '</p><div class="history-details">'
     + entry.items.map(item => '<section><h3>' + esc(item.name) + '</h3><p class="muted">'
       + esc([item.equipment, model.UNITS[item.unit]].filter(Boolean).join(' · ')) + '</p><p>'
@@ -686,8 +736,33 @@ const handlers = {
   profiles: profilesDialog,
   'profile-switch': (_, index) => { closeDialog(); setProfile(index); },
   'edit-profile': (_, index) => { if (canUseProfile(index)) profileForm(index); },
-  'configure-access': configureAccess,
-  access: () => accessForm(),
+  'configure-access': () => accessForm(state.active),
+  sharing: sharingDialog,
+  'sharing-toggle': () => {
+    const next = readAccess();
+    if (!next?.remembered.includes(state.active)) return;
+    const enable = !next.shared[state.active];
+    next.shared[state.active] = enable;
+    try {
+      localStorage.setItem(ACCOUNT_STORAGE, JSON.stringify(next));
+      access = next;
+      closeDialog();
+      render();
+      toast(enable ? 'Sua evolução foi compartilhada neste aparelho.' : 'Compartilhamento desativado.');
+    } catch { toast('O navegador não conseguiu salvar a preferência.'); }
+  },
+  'shared-evolution': () => {
+    const other = sharedProfile();
+    if (other === null) return;
+    closeDialog();
+    tab = 'history';
+    viewedProfile = other;
+    historyKey = '';
+    calendarDate = new Date();
+    render();
+    window.scrollTo(0, 0);
+  },
+  'own-evolution': () => switchTab('history'),
   settings: settingsDialog,
   close: closeDialog,
   duo: duoDialog,
@@ -842,6 +917,7 @@ handlers['restore-confirm'] = () => {
   try {
     localStorage.setItem(STORAGE, JSON.stringify(pendingBackup));
     state = pendingBackup;
+    hasLocalData = true;
     pendingBackup = null;
     planIndex = previewIndex = null;
     historyKey = '';
@@ -856,7 +932,7 @@ handlers['restore-confirm'] = () => {
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || button.type === 'submit' || button.disabled) return;
-  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'access', 'close'].includes(button.dataset.action)) return;
+  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'close'].includes(button.dataset.action)) return;
   handlers[button.dataset.action]?.(button, Number(button.dataset.index));
 });
 document.querySelector('#brand').addEventListener('click', () => switchTab('train'));
@@ -867,7 +943,6 @@ document.addEventListener('change', event => {
     document.querySelector('#history-exercise')?.focus();
   }
   if (event.target.id === 'backup-file' && event.target.files[0]) readBackup(event.target.files[0]);
-  if (event.target.id === 'activation-file' && event.target.files[0]) selectActivation(event.target.files[0]);
 });
 document.addEventListener('input', event => {
   if (event.target.form?.id === 'log-form' && draft) {
@@ -881,24 +956,28 @@ function parseField(value) {
   return /^\d+(?:[.,]\d{1,2})?$/.test(text) ? Number(text.replace(',', '.')) : NaN;
 }
 
-async function readPhoto(file) {
+async function readPhoto(file, preserveAlpha = false) {
   if (file.size > 20 * 1024 * 1024 || !file.type.startsWith('image/')) throw new Error('Invalid image');
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
-    const scale = Math.min(1, 520 / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext('2d');
-    context.fillStyle = '#f5f6f2';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const photo = canvas.toDataURL('image/jpeg', 0.72);
-    if (photo.length > 180000) throw new Error('Large image');
-    return photo;
+    for (const limit of preserveAlpha ? [384, 240, 180] : [520, 384]) {
+      const scale = Math.min(1, limit / Math.max(image.naturalWidth, image.naturalHeight));
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      if (!preserveAlpha) {
+        context.fillStyle = '#f5f6f2';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const photo = canvas.toDataURL(preserveAlpha ? 'image/webp' : 'image/jpeg', 0.78);
+      if (photo.length <= 180000) return photo;
+    }
+    throw new Error('Large image');
   } finally { URL.revokeObjectURL(url); }
 }
 
@@ -971,7 +1050,7 @@ document.addEventListener('submit', async event => {
   const submit = form.querySelector('button[type="submit"]');
   submit.disabled = true;
   try {
-    if (file?.size) photo = await readPhoto(file);
+    if (file?.size) photo = await readPhoto(file, kind === 'profile');
     else if (data.has('removePhoto')) photo = '';
     if (kind === 'settings') {
       if (data.has('sound')) await unlockAudio();
@@ -1077,7 +1156,7 @@ window.addEventListener('online', connectionStatus);
 window.addEventListener('offline', connectionStatus);
 document.addEventListener('visibilitychange', refreshTimers);
 window.addEventListener('storage', event => {
-  if (event.key === ACCOUNT_STORAGE) {
+  if ([ACCOUNT_STORAGE, LEGACY_ACCOUNT_STORAGE].includes(event.key)) {
     access = readAccess();
     closeDialog();
     render();
@@ -1088,8 +1167,10 @@ window.addEventListener('storage', event => {
     const data = JSON.parse(event.newValue);
     if (!model.validBackup(data)) return;
     state = data;
+    hasLocalData = true;
     previewIndex = planIndex = null;
     historyKey = '';
+    if (viewedProfile !== sharedProfile()) viewedProfile = null;
     draft = null;
     closeDialog();
     render();

@@ -205,9 +205,12 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 8px
 .measurements, .last-results { margin-top: 14px; }
 .measurements summary, .last-results summary { cursor: pointer; color: var(--accent); font-weight: 780; padding: 8px 0; }
 .measure-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 9px; border-top: 1px solid var(--line); padding: 6px 0; }
-.lock-screen { max-width: 580px; padding: 24px; margin-inline: auto; }
+.lock-screen { max-width: 440px; padding: clamp(21px, 5vw, 32px); margin: 20px auto; }
 .lock-screen h1 { font-size: clamp(2.25rem, 5vw, 3rem); }
-.lock-screen p { margin: 10px 0 16px; color: var(--muted); }
+.lock-screen .edit-form { margin-top: 18px; gap: 13px; }
+.lock-screen .edit-form p { margin-block: 0; }
+.lock-screen .edit-form .btn { width: 100%; }
+.history-head { flex-wrap: wrap; }
 .trend .section-head { flex-wrap: wrap; }
 .trend select { max-width: min(100%,350px); }
 .trend > p { margin-top: 7px; }
