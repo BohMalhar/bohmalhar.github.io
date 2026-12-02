@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f6f2">
+  <meta name="description" content="Fichas, séries e histórico de musculação. Treine no seu ritmo, sozinho ou em dupla.">
+  <title>BohMalhar</title>
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button id="brand" class="brand" type="button" aria-label="BohMalhar · Treinar"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 5v14m12-14v14M3 8v8m18-8v8M6 12h12"/></svg></span><span>BohMalhar<span class="brand-period">.</span></span></button>
+      <nav id="navigation" aria-label="Navegação principal"></nav>
+      <div id="profile-control"></div>
+    </div>
+  </header>
+  <main id="main" class="shell" tabindex="-1"></main>
+  <footer class="footer"><div class="shell footer-inner"><span>BohMalhar</span><span id="offline-status">Dados salvos neste dispositivo</span><button data-action="settings" type="button">Dados e preferências</button></div></footer>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <noscript>Ative o JavaScript para usar a BohMalhar.</noscript>
+</body>
+</html>
+
