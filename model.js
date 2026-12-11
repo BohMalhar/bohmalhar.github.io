@@ -9,6 +9,13 @@ export const UNITS = {
   added: 'kg adicionais', body: 'peso corporal'
 };
 
+export const MEASURES = { abdomen: 'Abdômen', hip: 'Quadril', arm: 'Braço', thigh: 'Coxa' };
+export const WARMUPS = { bike: 'Bicicleta', treadmill: 'Esteira', none: 'Sem aquecimento' };
+
+export const trainingPlan = profile => profile.training || {
+  durationMinutes: 45, warmupType: '', absTarget: null
+};
+
 export const GEAR = {
   'bench-press': 'Banco de supino reto com barra e anilhas', dumbbells: 'Halteres',
   'pec-deck': 'Máquina peck deck', cable: 'Torre de polia', pulldown: 'Puxada na polia alta',
@@ -58,7 +65,7 @@ export function initialState() {
     version: 1, active: 0, duo: false, alerts: { sound: false, vibrate: true, notification: false },
     profiles: [0, 1].map(index => ({
       name: 'Perfil ' + (index + 1), photo: '', plans: makeRoutines(index ? 'gui' : 'su', workout), next: 0, session: null, history: [],
-      weights: [], weightGoal: null, heightCm: null
+      weights: [], measurements: [], weightGoal: null, heightCm: null
     }))
   };
 }
@@ -92,8 +99,49 @@ export function current(session) {
 export function start(profile, plan) {
   if (profile.session || !plan.items.length) return;
   const items = plan.items.map(item => ({ ...item, runId: uid(), logs: [], skipped: false }));
+  const { durationMinutes, warmupType, absTarget } = trainingPlan(profile);
   profile.session = { id: uid(), planId: plan.id, key: plan.key, name: plan.name,
+    durationMinutes, warmupType, warmup: null, abs: absTarget === null ? null : { target: absTarget, done: null },
     started: Date.now(), until: 0, current: items[0].runId, items, undo: null, program: plan.program };
+}
+
+export const sessionEnd = profile => profile.session.started
+  + (profile.session.durationMinutes ?? trainingPlan(profile).durationMinutes) * 60000;
+
+export const hasExtras = session => session.warmup?.minutes > 0 || session.abs?.done > 0;
+
+// Consume each occurrence once, using the first person's order for both.
+function pairExercises(first, second) {
+  const available = new Map();
+  for (const item of second) {
+    const key = exerciseKey(item);
+    if (!available.has(key)) available.set(key, []);
+    available.get(key).push(item);
+  }
+  const pairs = [];
+  for (const item of first) {
+    const other = available.get(exerciseKey(item))?.shift();
+    if (other) pairs.push([item, other]);
+  }
+  return pairs;
+}
+
+function sharedPairs(data) {
+  if (!data.duo || !data.together) return [];
+  const lists = data.profiles.map(({ session }) => {
+    if (!session) return [];
+    const items = session.items.filter(item => !item.skipped);
+    // Keep the original matches through "Fazer depois" and unequal set counts.
+    // Use live exercises so swaps, skips and undo are reflected immediately.
+    if (!Array.isArray(session.jointOrder)) return items;
+    const byId = new Map(items.map(item => [item.runId, item]));
+    return session.jointOrder.map(id => byId.get(id)).filter(Boolean);
+  });
+  return pairExercises(lists[0], lists[1]);
+}
+
+export function sharedItems(data, personId = data.active) {
+  return new Set(sharedPairs(data).map(pair => pair[personId].runId));
 }
 
 export function jointPlans(data, preview) {
@@ -105,8 +153,33 @@ export function jointPlans(data, preview) {
     person.plans.find(plan => plan.program === reference.program && plan.key === reference.key));
   if (plans.some(plan => !plan || plan.program !== reference.program || plan.key !== reference.key)) return null;
   const pending = plan => plan.items.filter(item => !item.logs || isPending(item));
-  if (!pending(plans[0]).some(item => pending(plans[1]).some(pair => exerciseKey(item) === exerciseKey(pair)))) return null;
+  if (!pairExercises(pending(plans[0]), pending(plans[1])).length) return null;
   return plans;
+}
+
+function orderSharedFirst(data) {
+  const sessions = data.profiles.map(person => person.session);
+  // Never interrupt a set, rest or manual selection when joining a running session.
+  const pinned = sessions.map(session => {
+    const ongoing = session.undo || session.until || session.current !== session.items[0].runId
+      || session.items.some(item => item.logs.length || item.skipped);
+    return ongoing ? current(session) : null;
+  });
+  const lead = !pinned[data.active] && pinned[1 - data.active] ? 1 - data.active : data.active;
+  const pending = sessions.map((session, i) => {
+    const items = session.items.filter(isPending);
+    return pinned[i] ? [pinned[i], ...items.filter(item => item !== pinned[i])] : items;
+  });
+  const pairs = pairExercises(pending[lead], pending[1 - lead]);
+  sessions.forEach((session, i) => {
+    const shared = new Set(pairs.map(pair => pair[i === lead ? 0 : 1]));
+    const order = [...shared, ...pending[i].filter(item => !shared.has(item))];
+    session.jointOrder = order.map(item => item.runId);
+    const remaining = order.filter(item => item !== pinned[i]);
+    let index = 0;
+    session.items = session.items.map(item => item !== pinned[i] && isPending(item) ? remaining[index++] : item);
+    if (!pinned[i]) session.current = order[0].runId;
+  });
 }
 
 export function beginTogether(data, preview) {
@@ -115,6 +188,7 @@ export function beginTogether(data, preview) {
   data.profiles.forEach((person, i) => {
     if (!person.session) start(person, plans[i]);
   });
+  if (!data.together) orderSharedFirst(data);
   data.duo = data.together = true;
   data.profileAccess.remembered = [0, 1];
   return true;
@@ -126,11 +200,13 @@ export function willHandOver(data) {
   const item = current(session);
   const partner = current(data.profiles[1 - data.active].session);
   if (!item || !partner) return false;
-  if (exerciseKey(item) === exerciseKey(partner)) return true;
+  const pair = sharedPairs(data).find(pair => pair[1 - data.active] === partner);
+  if (!pair) return false;
+  if (pair[data.active] === item) return true;
   // The partner may have finished this station and be waiting at the next one.
   if (item.logs.length + 1 !== item.sets) return false;
   const next = session.items.find(entry => entry !== item && isPending(entry));
-  return Boolean(next && exerciseKey(next) === exerciseKey(partner));
+  return next === pair[data.active];
 }
 
 export function recordSet(data, weight, reps) {
@@ -190,12 +266,16 @@ export function undo(session) {
 
 export function finish(profile) {
   const session = profile.session;
-  if (!session || !counts(session).logged) return false;
+  if (!session) return false;
+  const logged = counts(session).logged;
+  if (!logged && !hasExtras(session)) return false;
   const { id, key, name, started, items } = session;
   const recordedItems = items.map(item => ({ ...item, photo: '' }));
-  profile.history.unshift({ id, key, name, started, finished: Date.now(), items: recordedItems });
+  profile.history.unshift({ id, key, name, started, finished: Date.now(), items: recordedItems,
+    durationMinutes: session.durationMinutes ?? trainingPlan(profile).durationMinutes,
+    warmup: session.warmup ?? null, abs: session.abs ?? null });
   const index = profile.plans.findIndex(plan => plan.id === session.planId);
-  if (index >= 0) {
+  if (logged && index >= 0) {
     const program = profile.plans[index].program;
     const group = profile.plans.filter(plan => plan.program === program);
     const nextPlan = group[(group.indexOf(profile.plans[index]) + 1) % group.length];
@@ -248,6 +328,24 @@ export function addWeighIn(profile, date, kg) {
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
+function validMeasurements(entry) {
+  if (!validWeightDate(entry?.date)) return false;
+  const keys = Object.keys(entry).filter(key => key !== 'date');
+  return keys.length > 0 && keys.every(key => Object.hasOwn(MEASURES, key)
+    && num(entry[key], 1, 400) && Number(entry[key].toFixed(2)) === entry[key]);
+}
+
+export function setMeasurements(profile, date, values, originalDate = '') {
+  const entry = { ...values, date };
+  if (!validMeasurements(entry) || date > dateInputValue()) return false;
+  const entries = profile.measurements || [];
+  if (originalDate && !entries.some(row => row.date === originalDate)) return false;
+  if (date !== originalDate && entries.some(row => row.date === date)) return false;
+  profile.measurements = [...entries.filter(row => row.date !== originalDate), entry]
+    .sort((a, b) => a.date.localeCompare(b.date));
+  return true;
+}
+
 // A setup link carries measurements only. Backups, workouts and account settings stay separate.
 export function readMeasurements(value, today = dateInputValue()) {
   const token = value.trim().split('#medidas=').at(-1);
@@ -289,8 +387,22 @@ const validRun = item => validItem(item) && str(item.runId) && bool(item.skipped
   && list(item.logs, log => log && num(log.weight, 0, 9999) && int(log.reps, 1, 999))
   && item.logs.length <= item.sets;
 const validTime = time => int(time, 0, 8640000000000000);
+const validAbs = value => value === null || int(value, 0, 9999);
+const validWarmupType = type => type === '' || (str(type) && Object.hasOwn(WARMUPS, type));
+const validTraining = plan => plan && int(plan.durationMinutes, 1, 999)
+  && validWarmupType(plan.warmupType) && validAbs(plan.absTarget);
+const validWarmup = entry => str(entry.type) && Object.hasOwn(WARMUPS, entry.type)
+  && int(entry.minutes, 0, entry.type === 'none' ? 0 : 999);
 const validRecord = value => value && ['id', 'key', 'name'].every(key => str(value[key]))
+  && (value.durationMinutes === undefined || int(value.durationMinutes, 1, 999))
+  && (value.warmup == null || validWarmup(value.warmup))
+  && (value.abs == null || (validAbs(value.abs.target) && validAbs(value.abs.done)))
   && validTime(value.started) && list(value.items, validRun) && unique(value.items, 'runId');
+const validJointOrder = session => {
+  if (session.jointOrder === undefined) return true;
+  const ids = new Set(session.items.map(item => item.runId));
+  return list(session.jointOrder, id => ids.has(id)) && new Set(session.jointOrder).size === session.jointOrder.length;
+};
 const validUndo = session => {
   const action = session.undo;
   if (action === null) return true;
@@ -314,12 +426,17 @@ export function validBackup(data) {
         list(plan.items, validItem) && unique(plan.items, 'id'))
       && profile.plans.length > 0 && unique(profile.plans, 'id') && int(profile.next, 0, profile.plans.length - 1)
       && list(profile.history, record => validRecord(record) && validTime(record.finished))
+      && (profile.training === undefined || validTraining(profile.training))
       && (profile.weights === undefined || (list(profile.weights, entry => entry && validWeightDate(entry.date)
         && num(entry.kg, 1, 650)) && unique(profile.weights, 'date')))
+      && (profile.measurements === undefined || (list(profile.measurements, validMeasurements)
+        && unique(profile.measurements, 'date')))
       && (profile.weightGoal == null || num(profile.weightGoal, 1, 650))
       && (profile.heightCm == null || int(profile.heightCm, 50, 280))
       && (profile.session === null || (validRecord(profile.session) && str(profile.session.planId)
-        && str(profile.session.current) && validTime(profile.session.until) && validUndo(profile.session)))
+        && (profile.session.warmupType === undefined || validWarmupType(profile.session.warmupType))
+        && str(profile.session.current) && validTime(profile.session.until) && validUndo(profile.session)
+        && validJointOrder(profile.session)))
     );
 }
 

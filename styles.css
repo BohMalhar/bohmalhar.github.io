@@ -86,9 +86,10 @@ main { min-height: calc(100svh - 145px); padding: 39px 0 55px; }
 .danger:hover { background: #fbe8e4; }
 .full { width: 100%; }
 .home-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 25px; margin-top: 24px; align-items: start; }
-.plan-tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; margin-top: 9px; }
+.plan-tools { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 9px; }
 .plan-tools .btn { font-size: .89rem; padding-inline: 9px; }
-.plan-tools .ghost { color: var(--accent); }
+.plan-tools .ghost { color: var(--accent); padding: 4px 2px; text-align: left; }
+.plan-tools .ghost small { display: block; font-size: .78rem; color: var(--muted); font-weight: 600; }
 .plan-tools + .home-grid { margin-top: 6px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .home-list .section-head { margin-bottom: 9px; min-height: 36px; }
@@ -149,12 +150,11 @@ main { min-height: calc(100svh - 145px); padding: 39px 0 55px; }
 .blank { color: var(--muted); padding: 20px 16px; }
 .session-head { margin-bottom: 16px; }
 .session-head > :first-child { flex: 1; min-width: 0; }
-.session-head .icon-button { display: none; }
 .session-clock { display: grid; justify-items: center; padding: 5px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--accent); }
 .session-clock span { font-size: .72rem; font-weight: 700; }
 .session-clock strong { font-variant-numeric: tabular-nums; font-size: 1rem; }
-.session-clock[data-action="finish"] { color: white; background: #262c20; }
-.session-progress { display: grid; gap: 5px; width: clamp(118px, 20vw, 230px); font-size: .91rem; font-variant-numeric: tabular-nums; }
+.session-clock.expired { color: white; background: #262c20; }
+.session-progress { display: grid; gap: 5px; width: clamp(118px, 20vw, 230px); font-size: .91rem; font-variant-numeric: tabular-nums; text-align: left; background: none; border: 0; padding: 0; }
 .session-progress span { color: var(--muted); font-size: .8rem; }
 progress { width: 100%; height: 7px; border: 0; border-radius: 8px; background: var(--line); accent-color: var(--accent); }
 progress::-webkit-progress-bar { background: var(--line); border-radius: 8px; }
@@ -223,6 +223,12 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 8px
 .sequence-row[aria-current] .sequence-marker, .sequence-row[aria-current] .sequence-count, .finished .sequence-marker { color: var(--accent); }
 .finished .row-name { color: var(--muted); }
 .sequence-count span:not(.visually-hidden) { display: block; font-size: .74rem; }
+.joint-label, .sequence .section-head .joint-label { color: #582394; background: #efe3ff; border-radius: 7px; padding: 3px 7px; margin: 0; }
+.joint-label .icon { width: 16px; height: 16px; vertical-align: -3px; }
+.sequence-row.shared-station { --accent: #6024a4; --muted: #704d8e; background: #f4ecff; color: #492074; border-color: #dccbf1; }
+.sequence-row.shared-station:hover { background: #ede0ff; }
+.sequence-row.shared-station[aria-current] { background: #dfc8ff; }
+.shared-station .sequence-count, .shared-station > .icon { color: var(--accent); }
 .duo-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 0 0 15px; }
 .duo-person { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 8px; align-items: center; text-align: left; background: white; border: 1px solid var(--line); border-radius: 12px; padding: 8px; min-height: 56px; }
 .duo-person.selected { border-color: var(--accent); background: var(--soft); }
@@ -238,7 +244,10 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 8px
 .weekday { font-size: .75rem; font-weight: 800; color: var(--muted); }
 .trend { margin-top: 18px; }
 .weights-card { margin-top: 0; }
-.goal-heading { margin-bottom: 18px; gap: 13px; }
+.goal-top, .goal-footer { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+.goal-top { margin-bottom: 18px; }
+.goal-footer { margin-top: 18px; justify-content: flex-start; }
+.goal-heading { gap: 13px; }
 .goal-heading .tile-icon { width: 52px; height: 52px; border-radius: 15px; }
 .goal-heading .icon { width: 30px; height: 30px; }
 .goal-heading .eyebrow { margin-bottom: 2px; }
@@ -257,9 +266,37 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 8px
 .goal-card .button-row { margin-top: 18px; gap: 8px; }
 .goal-card .btn { flex: 1 1 auto; padding-inline: 7px; gap: 5px; }
 .goal-grid h2 { font-size: 1.2rem; }
+.goal-trends { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.goal-trends .section-head { gap: 8px; }
+.goal-trends .section-head .btn { padding-inline: 10px; font-size: .86rem; }
+.goal-trends .chart-choices { margin: 14px 0; }
+.chart-choices { display: flex; flex-wrap: wrap; padding: 4px; gap: 2px; background: #edf0e9; border-radius: 12px; }
+.chart-choices button { background: transparent; color: #50594c; border: 0; border-radius: 9px; font-weight: 750; font-size: .89rem; padding: 6px 10px; min-height: 38px; flex: 1 1 auto; }
+.chart-choices button[aria-pressed=true] { color: var(--accent); background: white; box-shadow: 0 1px 4px #0002; }
+.graph-top, .plot-dates, .graph-detail { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.graph-top { font-size: .92rem; margin: 14px 0 18px; }
+.ref-label { color: #70409c; font-size: .8rem; font-weight: 750; }
+.ref-label::before { display: inline-block; width: 22px; border-top: 2px dashed; content: ""; margin: 0 6px 3px 0; }
+.plot-wrap { padding: 2px 9px 0 52px; margin: 0 0 12px; }
+.plot { position: relative; height: clamp(84px, 16vw, 124px); cursor: crosshair; color: var(--accent); }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.plot polyline, .plot path { vector-effect: non-scaling-stroke; fill: none; stroke: currentColor; stroke-width: 2.75; stroke-linejoin: round; stroke-linecap: round; }
+.plot .ref-line { stroke: #8654b3; stroke-width: 2; stroke-dasharray: 5 6; }
+.plot-rule { position: absolute; width: 100%; border-top: 1px solid var(--line); }
+.plot-rule span { position: absolute; right: calc(100% + 9px); top: 0; transform: translateY(-52%); }
+.plot-dates, .plot-rule span { color: var(--muted); font-size: .77rem; font-variant-numeric: tabular-nums; }
+.plot-dates { margin-top: 11px; }
+.plot i, .plot b { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: currentColor; transform: translate(-50%, -50%); }
+.plot b { width: 13px; height: 13px; border: 2px solid white; box-shadow: 0 0 0 1px var(--accent); }
+.graph-detail { background: var(--soft); padding: 3px; border-radius: 11px; font-size: .88rem; }
+.graph-detail div { text-align: center; display: grid; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 3px 0; }
+.graph-detail strong, .graph-detail .icon-button { color: var(--accent); }
+.graph-detail button:disabled { opacity: .25; cursor: default; }
+.graph-detail small { color: var(--muted); font-size: .78rem; }
+.trend-graph .chart-caption { margin: 7px 0 0; }
 .setup-rows { display: grid; gap: 9px; margin-bottom: 15px; }
 .setup-rows > div { padding: 13px; border-radius: 12px; background: var(--background); }
-.setup-link { margin-top: 12px; min-height: 44px; }
+.setup-link { margin-top: 8px; padding-inline: 0; min-height: 40px; max-width: 100%; white-space: normal; font-size: .85rem; text-align: left; }
 .install-steps { display: grid; gap: 14px; }
 .chart-spacer { height: 18px; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px; margin-top: 15px; }
@@ -267,12 +304,22 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 8px
 .metrics span { color: var(--muted); font-size: .83rem; }
 .metrics strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 .chart-caption { font-size: .86rem; }
-.weight-chart .bar-space { position: relative; }
-.weight-chart .bar-space i { position: absolute; bottom: var(--goal-position); left: -4px; right: -4px; border-top: 1px dashed var(--accent); }
 .activity-chart .bar-space span[style="--bar:0%"] { border: 0; }
 .measurements, .last-results { margin-top: 14px; }
 .measurements summary, .last-results summary { cursor: pointer; color: var(--accent); font-weight: 780; padding: 8px 0; }
 .measure-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 9px; border-top: 1px solid var(--line); padding: 6px 0; }
+.body-measures .metrics { grid-template-columns: repeat(4, minmax(0,1fr)); }
+.body-measures .metrics div { gap: 5px; }
+.body-measures .metrics svg { width: 100%; max-width: 165px; margin: 5px 0; }
+.body-measures polyline { stroke: var(--accent); fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.body-measures .measure-row { grid-template-columns: minmax(0,1fr) auto; font-size: .92rem; padding: 10px 0; }
+.measure-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin: 5px 0; }
+.report-form .button-row { gap: 6px; }
+.report-form .button-row button { flex: auto; padding-inline: 6px; }
+.report-count { padding: 10px; border-radius: 9px; background: var(--soft); color: var(--accent); font-size: .9rem; font-weight: 750; }
+.report-form button:disabled { cursor: default; }
+.report-form, .edit-form[data-form="measures"] { grid-template-columns: minmax(0,1fr); }
+.edit-form input[type="date"] { min-width: 0; }
 .lock-screen { max-width: 440px; padding: clamp(21px, 5vw, 32px); margin: 20px auto; }
 .lock-screen h1 { font-size: clamp(2.25rem, 5vw, 3rem); }
 .profile-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
@@ -280,6 +327,7 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 8px
 .profile-choice:hover { background: var(--soft); border-color: var(--accent); }
 .history-head { flex-wrap: wrap; }
 .trend .section-head { flex-wrap: wrap; }
+.trend .section-head label { min-width: 0; max-width: 100%; }
 .trend select { max-width: min(100%,350px); }
 .trend > p { margin-top: 7px; }
 .bar-chart { height: 160px; display: flex; gap: 7px; margin: 16px 0; max-width: 570px; }
@@ -313,6 +361,16 @@ fieldset { border: 1px solid var(--line); border-radius: 12px; }
 legend { font-weight: 800; }
 fieldset p, .backup p { font-size: .88rem; }
 .fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.training-form { grid-template-columns: minmax(0,1fr); gap: 13px; }
+.training-fields, .warmup-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; align-items: end; }
+.warmup-fields { grid-template-columns: minmax(0,1.5fr) minmax(0,1fr); }
+.training-form input, .training-form select { min-width: 0; }
+.training-form input:disabled { background: var(--background); color: var(--muted); }
+.training-form .check input { flex-shrink: 0; }
+.training-tips { margin-top: 12px; }
+.training-tips summary, .incomplete summary { color: var(--accent); font-weight: 780; cursor: pointer; padding: 7px 0; }
+.training-tips p { font-size: .9rem; margin-top: 7px; }
+.incomplete { margin-bottom: 12px; }
 .backup { border-top: 1px solid var(--line); padding-top: 13px; margin-top: 15px; }
 .backup p { margin: 5px 0 8px; color: var(--muted); }
 .details { display: grid; gap: 9px; }
@@ -370,6 +428,15 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .hero::after { background: linear-gradient(90deg,#171b13 0%,rgba(23,27,19,.89) 38%,rgba(23,27,19,.35) 100%); }
   .home-grid, .session-grid, .history-grid, .goal-grid { grid-template-columns: minmax(0,1fr); gap: 15px; }
   .goal-card, .goal-grid .weights-card { padding: 15px; }
+  .goal-top .chart-choices { width: 100%; }
+  .goal-trends { margin-top: 15px; }
+  .goal-trends .trend { margin-top: 0; }
+  .chart-choices button { padding-inline: 6px; font-size: .82rem; }
+  .goal-footer .btn { flex: auto; }
+  .goal-heading h1 { font-size: 1.43rem; }
+  .body-measures .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .body-measures .metrics strong { font-size: 1.08rem; }
+  .history-head .btn { font-size: .85rem; padding: 7px 9px; gap: 4px; }
   .goal-card .btn { font-size: .86rem; padding-inline: 6px; }
   .goal-values strong { font-size: clamp(1.35rem, 6.6vw, 1.7rem); }
   .home-grid { margin-top: 9px; }
@@ -383,15 +450,16 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .topbar:has(+ main .session-head) .brand { display: none; }
   .topbar:has(+ main .session-head) #profile-control { position: absolute; right: 16px; top: 12px; }
   .session-head { display: grid; grid-template-columns: minmax(0,1fr) auto; padding-right: 76px; min-height: 64px; gap: 3px 12px; margin-bottom: 12px; }
-  .session-head .icon-button { grid-area: 1 / 2 / 3; display: grid; min-width: 44px; min-height: 44px; }
   .session-clock { grid-area: 1 / 2 / 3; min-height: 48px; min-width: 56px; padding: 5px; }
   .session-head:has(.session-clock) h1 { font-size: 1.09rem; }
-  .session-head .icon-button .icon { width: 21px; height: 21px; }
   .session-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; font-size: .8rem; }
   .session-progress progress { flex: 1 1 52px; min-width: 0; height: 6px; }
   .session-grid { gap: 9px; }
   .session-focus:has(.log-form) { display: contents; }
   .session-bottom { margin: 0; order: 1; }
+  .session-bottom .btn { min-height: 42px; padding: 5px; gap: 5px; font-size: .86rem; }
+  .session-bottom .btn:last-child { flex-shrink: 0; }
+  .finish-state p + p { margin-top: 12px; }
   .session-card, .sequence { border-radius: 16px; }
   .session-exercise { grid-template-columns: clamp(106px, 30vw, 142px) minmax(0,1fr); }
   .set-badge { font-size: .8rem; padding: 3px 7px; }
@@ -447,6 +515,7 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .duo-strip:has(+ .slim-duo) .duo-person:not(:has(.mini-timer)) > span:nth-child(2) { grid-row: 1 / 3; }
   .pairs .log-form .btn { font-size: .82rem; }
   .pairs .log-form .primary .icon { display: none; }
+  .pairs .session-bottom .btn { font-size: .8rem; padding-inline: 2px; min-height: 38px; }
   .session-head:has(~ .pairs) { margin-bottom: 6px; }
   .session-head:has(~ .pairs) h1 { font-size: .97rem; }
   .duo-mode:has(~ .pairs) { font-size: .8rem; min-height: 26px; margin-bottom: 1px; }
@@ -493,6 +562,14 @@ dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .session-options .btn { padding-inline: 4px; font-size: .83rem; }
 }
 @media (max-width: 374px) {
+  .setup-link { font-size: .78rem; }
+  .goal-trends .chart-choices button { font-size: .78rem; padding-inline: 4px; }
+  .plan-tools .ghost .icon { display: none; }
+  .plan-tools .btn { font-size: .84rem; gap: 4px; padding-inline: 5px; }
+  .plan-tools .ghost small { font-size: .73rem; }
+  .training-form label { font-size: .82rem; }
+  .warmup-fields { grid-template-columns: minmax(0,1.7fr) minmax(0,1fr); }
+  .warmup-fields select { font-size: .87rem; padding-left: 5px; padding-right: 24px; }
   .shell:has(.hero, .session-head) { width: calc(100% - 20px); }
   .session-head { column-gap: 6px; }
   .hero .btn { padding-inline: 5px; font-size: .81rem; }

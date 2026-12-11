@@ -1,4 +1,5 @@
-import * as model from './model.js?v=9';
+import * as model from './model.js?v=10';
+import { createReport } from './report.js?v=10';
 import { PERSONS, codeFromLegacyLogin, inferProfileCodes, migrateProfileAccess } from './profiles.js?v=6';
 
 const STORAGE = 'bohmalhar.v1';
@@ -9,6 +10,7 @@ const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const formatDay = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
 const formatShort = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
 const iconPaths = {
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   dumbbell: 'M6 5v14m12-14v14M3 8v8m18-8v8M6 12h12', list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   chart: 'M3 3v17h18M7 15l4-4 4 2 5-6', chevron: 'm9 18 6-6-6-6', down: 'm6 9 6 6 6-6',
   play: 'm8 5 12 7-12 7z', layers: 'm12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
@@ -63,6 +65,12 @@ const canUseProfile = index => state.profileAccess.remembered.includes(index);
 const sharedProfile = () => canUseProfile(state.active) && state.profileAccess.shared[1 - state.active]
   ? 1 - state.active : null;
 const selectedPlan = () => profile().plans[previewIndex ?? profile().next];
+
+// A shared mode lasts for this workout only. Preserve both sessions on reload.
+function returnToIndividual(data) {
+  if (!data.profiles.some(person => person.session)) data.duo = data.together = false;
+}
+if (state.duo && !state.profiles.some(person => person.session)) save(returnToIndividual);
 
 // Add the new cycle alongside saved plans. The exercise snapshots of open sessions are untouched.
 if (state.profiles.some(person => !person.plans.some(plan => plan.program === 'abc-v1'))) {
@@ -160,16 +168,6 @@ function closeDialog() {
   if (dialog.open) dialog.close();
 }
 
-function workoutEstimate(plan) {
-  const sessions = profile().history.filter(entry => entry.key === plan.key).slice(0, 5);
-  if (sessions.length) {
-    const average = sessions.reduce((sum, entry) => sum + entry.finished - entry.started, 0) / sessions.length;
-    return Math.max(1, Math.round(average / 60000));
-  }
-  const seconds = plan.items.reduce((sum, item) => sum + item.sets * (35 + item.rest) + 90, 0);
-  return Math.max(5, Math.round(seconds / 300) * 5);
-}
-
 function row(item, index, details, data) {
   const thumbnail = equipmentImage(item);
   return '<button class="exercise-row" type="button" data-action="' + details + '" ' + data + '>'
@@ -202,17 +200,18 @@ function home() {
   const total = plan.items.reduce((sum, item) => sum + item.sets, 0);
   return `<section class="hero">
       <div>${workoutTitle(plan)}
-        ${total ? `<div class="hero-meta"><span>${icon('layers')} ${plan.items.length} ${plan.items.length === 1 ? 'exercício' : 'exercícios'} · ${total} ${total === 1 ? 'série' : 'séries'}</span><span>${icon('clock')} ${plan.program === 'abc-v1' ? 'até 45' : '~' + workoutEstimate(plan)} min</span></div>` : ''}
+        ${total ? `<div class="hero-meta"><span>${icon('layers')} ${plan.items.length} ${plan.items.length === 1 ? 'exercício' : 'exercícios'} · ${total} ${total === 1 ? 'série' : 'séries'}</span><span>${icon('clock')} até ${model.trainingPlan(profile()).durationMinutes} min</span></div>` : ''}
       </div>
       <div class="button-row">
-        ${plan.items.length ? action('Começar treino', 'start', { style: 'primary', iconName: 'play' }) : action('Adicionar exercício', 'open-plan', { style: 'primary', data: 'data-index="' + (previewIndex ?? profile().next) + '"' })}
+        ${plan.items.length ? action(state.duo ? 'Começar treino' : 'Treino individual', 'start', { style: 'primary', iconName: 'play' }) : action('Adicionar exercício', 'open-plan', { style: 'primary', data: 'data-index="' + (previewIndex ?? profile().next) + '"' })}
         ${action('Trocar ficha', 'choose-plan', { style: 'on-dark', iconName: 'down' })}
       </div>
     </section>
-    ${plan.program === 'abc-v1' ? `<div class="plan-tools">
-      ${action('Guia de 45 min', 'guide', { iconName: 'clock', style: 'ghost' })}
-      ${action('Juntinhos', 'duo', { iconName: 'duo', style: 'secondary' })}
-    </div>` : ''}
+    <div class="plan-tools">
+      <button type="button" class="btn ghost" data-action="guide">${icon('clock')}
+        <span>Guia e duração<small>Aquecimento e abdominais</small></span></button>
+      ${plan.program === 'abc-v1' ? action('Juntinhos', 'duo', { iconName: 'duo', style: 'secondary' }) : ''}
+    </div>
     <div class="home-grid">
       <section class="home-list">
         <div class="section-head"><h2>Exercícios</h2>
@@ -269,43 +268,114 @@ function workoutTitle(plan) {
   return `<p class="eyebrow">Treino ${esc(plan.key)} · ${esc(profile().name)}</p><h1>${esc(plan.name)}</h1>`;
 }
 
-function trainingGuide() {
-  const su = state.profileAccess.codes[state.active] === 'su';
-  openDialog('Seu treino em 45 minutos', `<div class="install-steps">
-    <p><strong>A, B e C em dias alternados.</strong> Por exemplo, segunda, quarta e sexta. Comece com carga leve e peça ao instrutor para conferir os ajustes e a execução.</p>
-    <div class="setup-rows">
-      <div><strong>0–5 min · Aquecimento</strong><p>Caminhe ou pedale em ritmo leve.</p></div>
-      <div><strong>5–23 min · Três exercícios em comum</strong><p>Duas séries de cada. Em Juntinhos, troquem a carga e os ajustes a cada vez. O descanso é individual.</p></div>
-      <div><strong>23–35 min · Dois exercícios individuais</strong><p>${su ? 'Duas séries de cada. Priorize movimentos controlados.' : 'Até três séries de cada. Nas primeiras sessões, faça duas se preferir.'}</p></div>
-      <div><strong>35–45 min · Final</strong><p>${su ? 'Se sobrar tempo, caminhe em ritmo moderado por 5 a 10 minutos.' : 'Use o tempo restante para os ajustes e para encerrar o treino.'} Se houver fila, encurte o final, sem acelerar as repetições.</p></div>
-    </div>
-    <p>Termine cada série com margem para mais duas repetições. Ao atingir o topo da faixa em todas as séries com boa execução, experimente o menor aumento de carga disponível.</p>
-    <p>Se sentir dor, pare e peça orientação. Ao completar 45 minutos, finalize mesmo que faltem séries. O relógio começa ao iniciar a ficha.</p>
-    ${action('Entendi', 'close', { style: 'primary full' })}
-  </div>`);
+function trainingForm(finishing = false) {
+  const person = profile();
+  const session = person.session;
+  const plan = model.trainingPlan(person);
+  const duration = session?.durationMinutes ?? plan.durationMinutes;
+  const target = session ? session.abs?.target : plan.absTarget;
+  const wholeNumber = 'type="number" inputmode="numeric" min="0" max="9999"';
+  const goal = input('Meta de abdominais', 'absTarget', target ?? '', wholeNumber + ' placeholder="Repetições"');
+  const time = input('Duração em min', 'durationMinutes', duration, 'type="number" inputmode="numeric" min="1" max="999" required');
+  const preferred = plan.warmupType;
+  // Choosing a preferred machine is not evidence that a warm-up happened.
+  const type = session?.warmup?.type ?? session?.warmupType ?? preferred;
+  return `<form class="edit-form training-form" data-form="${finishing ? 'finish' : 'training'}">
+    ${session ? `
+      ${finishing ? '' : time}
+      <div class="warmup-fields">
+        ${select('Aquecimento', 'warmupType', { '': 'Sem registro', ...model.WARMUPS }, type)}
+        ${input('Minutos feitos', 'warmupMinutes', type === 'none' ? 0 : session.warmup?.minutes ?? '',
+          'type="number" inputmode="numeric" min="0" max="999"' + (type === 'none' ? ' disabled' : ''))}
+      </div>
+      <div class="training-fields">
+        ${goal}
+        ${input('Abdominais feitos', 'absDone', session.abs?.done ?? '', wholeNumber)}
+      </div>
+      <small class="muted">Deixe em branco o que não registrou. Use 0 se fez zero.</small>
+      ${finishing ? '' : '<label class="check"><input type="checkbox" name="remember">Usar duração, aquecimento e meta nos próximos treinos</label>'}
+    ` : `
+      <div class="training-fields">${time}${goal}</div>
+      ${select('Aquecimento preferido', 'warmupType', { '': 'Escolher a cada treino', ...model.WARMUPS }, preferred)}
+      <small class="muted">O relógio começa ao iniciar a ficha. Toque nele ou em Finalizar treino para anotar os minutos de aquecimento e os abdominais feitos.</small>
+    `}
+    ${action(finishing ? 'Salvar no histórico' : session ? 'Salvar treino de hoje' : 'Salvar preferências', 'submit',
+      { style: 'primary full', type: 'submit', iconName: 'check' })}
+  </form>`;
 }
 
-function sessionList(session, current) {
+function trainingGuide() {
+  const person = profile();
+  const plan = person.session || selectedPlan();
+  openDialog('Guia e duração', `
+    <p class="eyebrow">${esc(person.name)} · ${person.session ? 'Treino de hoje' : 'Preferências de treino'}</p>
+    ${trainingForm()}
+    <details class="training-tips"><summary>Como organizar o treino</summary>
+      ${plan.program === 'abc-v1' ? '<p><strong>A, B e C em dias alternados.</strong> Por exemplo, segunda, quarta e sexta. Comece com carga leve e peça ao instrutor para conferir os ajustes e a execução.</p>' : ''}
+      <p>Para aquecer, caminhe ou pedale em ritmo leve. Em Juntinhos, troquem a carga e os ajustes a cada vez. O descanso é individual.</p>
+      <p>Termine cada série com margem para mais duas repetições. Ao atingir o topo da faixa em todas as séries com boa execução, experimente o menor aumento de carga disponível.</p>
+      <p>Se sentir dor, pare e peça orientação. Reserve o final para os abdominais. Quando o tempo acabar, finalize mesmo que faltem séries, sem acelerar as repetições.</p>
+    </details>`);
+}
+
+function saveTraining(form, field) {
+  const session = profile().session;
+  const finishing = form.dataset.form === 'finish';
+  const optional = name => field(name) === '' ? null : Number(field(name));
+  const durationMinutes = optional('durationMinutes') ?? session?.durationMinutes ?? model.trainingPlan(profile()).durationMinutes;
+  const target = optional('absTarget');
+  const type = field('warmupType');
+  const preferences = { durationMinutes, warmupType: type, absTarget: target };
+  if (!session) {
+    if (!finishing && save((_, person) => { person.training = preferences; })) {
+      closeDialog();
+      render();
+      toast('Preferências de treino salvas.');
+    }
+    return;
+  }
+  const minutes = type === 'none' ? 0 : optional('warmupMinutes');
+  if (!type && minutes != null) return toast('Escolha bicicleta, esteira ou sem aquecimento.');
+  const done = optional('absDone');
+  const warmup = minutes == null ? null : { type, minutes };
+  const abs = target == null && done == null ? null : { target, done };
+  if (finishing && !model.counts(session).logged && !model.hasExtras({ warmup, abs })) {
+    return toast('Registre os minutos de aquecimento ou os abdominais feitos para salvar sem séries.');
+  }
+  const saved = actionSession((current, person) => {
+    Object.assign(current, { durationMinutes, warmupType: type, warmup, abs });
+    if (field('remember')) person.training = preferences;
+    if (finishing) model.finish(person);
+  }, { reset: finishing, message: finishing ? 'Treino salvo no histórico.' : 'Treino de hoje atualizado.' });
+  if (saved && finishing) {
+    previewIndex = null;
+    switchTab('train');
+  }
+}
+
+function sessionList(session, current, shared) {
   const rows = session.items.map((item, index) => {
+    const together = shared.has(item.runId);
     const active = item === current;
     const pending = model.isPending(item);
     const picture = equipmentImage(item);
     const status = active ? 'Agora' : item.skipped ? 'Pulado' : pending ? '' : 'Concluído';
     const marker = active ? icon('play') : item.skipped ? icon('minus') : pending ? index + 1 : icon('check');
     const count = item.logs.length + '/' + item.sets;
-    return `<li><button type="button" class="sequence-row${pending ? '' : ' finished'}"
-        data-action="${pending && !active ? 'jump' : 'session-details'}" data-index="${index}"
+    return `<li><button type="button" class="sequence-row${pending ? '' : ' finished'}${together ? ' shared-station' : ''}"
+        data-action="${active ? 'current-details' : pending ? 'jump' : 'session-details'}" data-index="${index}"
         ${active ? 'aria-current="step"' : ''}>
       <span class="sequence-marker" aria-hidden="true">${marker}</span>
       <span class="row-gear">${picture || icon('dumbbell')}</span>
-      <span class="row-name"><strong>${esc(item.name)}</strong>
+      <span class="row-name"><strong>${esc(item.name)}</strong>${together ? '<span class="visually-hidden">Em conjunto</span>' : ''}
         <small>${esc(item.equipment || model.UNITS[item.unit])} · ${esc(item.target)} rep.</small></span>
       <span class="sequence-count">${status ? `<span class="${item.skipped ? '' : 'visually-hidden'}">${status} </span>` : ''}${count}</span>
-      ${icon(pending && !active ? 'chevron' : 'info')}
+      ${icon(together ? 'duo' : pending && !active ? 'chevron' : 'info')}
     </button></li>`;
   }).join('');
   return `<section class="panel sequence" aria-labelledby="sequence-title">
-    <div class="section-head"><h2 id="sequence-title" tabindex="-1">Exercícios</h2><span>Séries</span></div>
+    <div class="section-head"><h2 id="sequence-title" tabindex="-1">Exercícios</h2>
+      ${shared.size ? '<span class="joint-label">' + icon('duo') + ' Juntos</span>' : ''}<span>Séries</span></div>
     <ol>${rows}</ol></section>`;
 }
 
@@ -333,7 +403,7 @@ function exerciseOptions(item) {
     </div>`;
 }
 
-function activeExercise(session, item) {
+function activeExercise(session, item, together) {
   const index = item.logs.length;
   const prior = model.previous(profile(), item, index);
   const recent = item.logs.at(-1);
@@ -346,11 +416,11 @@ function activeExercise(session, item) {
   }
   const picture = equipmentImage(item, true);
   return `<div class="session-exercise">
-      <button class="exercise-thumb" type="button" data-action="current-details" aria-label="Ver equipamento e detalhes de ${esc(item.name)}">
+      <button class="exercise-thumb" type="button" data-action="current-details" aria-label="Ver equipamento, detalhes e opções de ${esc(item.name)}">
         ${picture || icon('dumbbell')}<span>${icon(picture ? 'expand' : 'info')}</span>
       </button>
       <div>
-        <span class="set-badge">Série ${index + 1} de ${item.sets}</span>
+        <span class="set-badge${together ? ' joint-label' : ''}">${together ? icon('duo') + ' Juntos · ' : ''}Série ${index + 1} de ${item.sets}</span>
         <h2 id="current-title" tabindex="-1">${esc(item.name)}</h2>
         <p>${esc(item.equipment || model.UNITS[item.unit])}</p>
         <button type="button" class="text-btn" data-action="current-details">${icon('info')} Detalhes<span class="extra-options"> e opções</span></button>
@@ -387,14 +457,13 @@ function fitSession() {
   const form = document.querySelector('#log-form');
   if (!form || form.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
   const grid = form.closest('.session-grid');
-  const list = grid.querySelector('.sequence');
   const modes = ['trim', 'compact', 'small', 'slim-duo', 'pairs', 'pocket'];
   grid.classList.remove(...modes);
   if (!matchMedia('(max-width: 760px)').matches) return;
   updateQuickSet(form);
-  const limit = document.querySelector('#navigation').getBoundingClientRect().top - 6;
+  const limit = document.querySelector('#navigation').getBoundingClientRect().top - 2;
   for (const mode of modes) {
-    if (list.getBoundingClientRect().bottom + window.scrollY <= limit) break;
+    if (grid.getBoundingClientRect().bottom + window.scrollY <= limit) break;
     grid.classList.add(mode);
   }
 }
@@ -403,34 +472,36 @@ function sessionView(session) {
   const item = model.current(session);
   const info = model.counts(session);
   const auto = model.willHandOver(state);
+  const shared = model.sharedItems(state);
   const previousPerson = handedOverBy === 1 - state.active && state.together ? state.profiles[handedOverBy] : null;
   return `<div class="section-head session-head">
       <div>${workoutTitle(session)}</div>
-      <div class="session-progress">
+      <button type="button" class="session-progress" data-action="show-sequence" title="Ir para os exercícios">
         <strong>${info.logged} de ${info.total} ${info.total === 1 ? 'série' : 'séries'}</strong>
         <progress aria-label="Séries registradas" max="${info.total || 1}" value="${info.logged}"></progress>
         ${info.skipped ? '<span>' + info.skipped + (info.skipped === 1 ? ' pulada' : ' puladas') + '</span>' : ''}
-      </div>
-      ${session.program === 'abc-v1'
-        ? `<button class="session-clock" type="button" data-action="guide" title="Tempo restante e guia do treino"><span>Restam</span><strong>${clockText(session.started + 45 * 60000)}</strong></button>`
-        : glyph('list', 'Ir para os exercícios', 'show-sequence')}
+      </button>
+      <button class="session-clock" type="button" data-action="guide" title="Ajustar duração e registrar aquecimento e abdominais">
+        <span>Restam</span><strong>${clockText(model.sessionEnd(profile()))}</strong></button>
     </div>
     ${state.duo ? `<button type="button" class="duo-mode" data-action="duo">${icon('duo')} ${state.together ? 'Juntinhos · ' + (auto ? 'vez de ' + esc(profile().name) : 'troca manual') : 'Dupla · troca manual'} ${icon('down')}</button>` + duoStrip() : ''}
     <div class="session-grid">
       <div class="session-focus">
         <section class="panel session-card">
-          ${item ? activeExercise(session, item) : `<div class="blank finish-state">
+          ${item ? activeExercise(session, item, shared.has(item.runId)) : `<div class="blank finish-state">
             <span class="tile-icon dark">${icon('check')}</span><h2 id="current-title" tabindex="-1">Ficha percorrida</h2>
-            <p>${info.logged} séries registradas${info.skipped ? ' e ' + info.skipped + ' puladas' : ''}.</p></div>`}
+            <p>${info.logged} séries registradas${info.skipped ? ' e ' + info.skipped + ' puladas' : ''}.</p>
+            <p><strong>Abdominais${session.abs?.target != null ? ' · meta de ' + session.abs.target : ''}</strong><br>
+              ${session.abs?.done != null ? session.abs.done + ' feitos.' : 'Anote quantos fez ao finalizar o treino.'}</p></div>`}
         </section>
         <div class="session-bottom">
           ${previousPerson?.session?.undo?.kind === 'set'
             ? action('Desfazer de ' + previousPerson.name, 'undo-handover', { style: 'ghost', iconName: 'undo' })
             : session.undo ? action('Desfazer', 'undo', { style: 'ghost', iconName: 'undo' }) : ''}
-          ${action(info.logged ? 'Finalizar treino' : 'Cancelar sessão', 'finish', { style: item ? 'ghost' : 'dark' })}
+          ${action(info.logged || model.hasExtras(session) ? 'Finalizar treino' : 'Cancelar sessão', 'finish', { style: item ? 'ghost' : 'dark' })}
         </div>
       </div>
-      ${sessionList(session, item)}
+      ${sessionList(session, item, shared)}
     </div>`;
 }
 
@@ -471,7 +542,7 @@ function plansView() {
   if (planIndex === null) {
     return heading + '<div class="plan-grid">' + profile().plans.map((plan, i) =>
       '<article class="panel plan-card"><span class="plan-letter">' + esc(plan.key) + '</span><h2>' + esc(plan.name)
-      + '</h2><p>' + plan.items.length + ' exercícios · ' + (plan.program === 'abc-v1' ? 'ABC de 45 min' : 'Ficha anterior') + '</p>'
+      + '</h2><p>' + plan.items.length + ' exercícios · ' + (plan.program === 'abc-v1' ? 'ABC · ' + model.trainingPlan(profile()).durationMinutes + ' min' : 'Ficha anterior') + '</p>'
       + action('Abrir ficha', 'open-plan', { style: 'secondary', data: 'data-index="' + i + '"' }) + '</article>').join('')
       + '</div><div class="plan-copy">' + action('Copiar fichas para o outro perfil', 'copy-plans', { iconName: 'duo' }) + '</div>';
   }
@@ -503,10 +574,104 @@ function monthView(history) {
     }).join('') + '</div></section>';
 }
 
-function chartSample(entries, limit = 8) {
-  if (entries.length <= limit) return entries;
-  return Array.from({ length: limit }, (_, index) =>
-    entries[Math.round(index * (entries.length - 1) / (limit - 1))]);
+let goalDays = 0;
+let goalMeasure = 'abdomen';
+let goalTraining = 'duration';
+const charts = new Map();
+
+function refreshGraphs(button) {
+  const { action, key } = button.dataset;
+  if (action === 'goal-period') render();
+  else button.closest('section').outerHTML = action === 'goal-training'
+    ? trainingGoalPanel(profile()) : measurementsPanel(profile(), false, true);
+  main.querySelector('[data-action="' + action + '"][data-key="' + key + '"]')?.focus({ preventScroll: true });
+}
+
+function graphStart() {
+  if (!goalDays) return '';
+  const date = new Date();
+  date.setDate(date.getDate() - goalDays + 1);
+  return model.dateInputValue(date);
+}
+
+function choices(name, options, selected, description) {
+  return `<div class="chart-choices" role="group" aria-label="${description}">
+    ${Object.entries(options).map(([key, label]) => `<button type="button" data-action="${name}"
+      data-key="${key}" aria-pressed="${String(selected) === key}">${label}</button>`).join('')}</div>`;
+}
+
+// Dates on the horizontal axis keep their real spacing. A day's measurements
+// use UTC midnight as a day number only, while workout times use local dates.
+function lineChart(id, title, unit, entries, filter = false) {
+  const start = filter ? graphStart() : '';
+  const rows = entries.filter(entry => entry.date >= start && entry.value != null)
+    .map(row => ({...row, at: row.at ?? Date.parse(row.date)})).sort((a, b) => a.at - b.at);
+  if (!rows.length) return `<p class="muted chart-caption">${start ? 'Sem registros nesse período. Tente selecionar Tudo.' : 'Ainda não há registros para este gráfico.'}</p>`;
+  const values = rows.flatMap(row => row.target == null ? [row.value] : [row.value, row.target]);
+  const min = Math.min(...values), max = Math.max(...values);
+  const range = max - min || 1;
+  const span = rows.at(-1).at - rows[0].at;
+  for (const [i, row] of rows.entries()) {
+    row.x = span ? 100 * (row.at - rows[0].at) / span : rows.length === 1 ? 50 : 100 * i / (rows.length - 1);
+    row.y = max === min ? 50 : 100 * (max - row.value) / range;
+    if (row.target != null) row.goalY = max === min ? 50 : 100 * (max - row.target) / range;
+  }
+  charts.set(id, { rows, title, unit, min, max, index: rows.length - 1 });
+  return `<div class="trend-graph" data-chart="${id}">${graphContent(id)}</div>`;
+}
+
+function graphContent(id) {
+  const {rows, title, unit, min, max, index} = charts.get(id);
+  const row = rows[index];
+  const coords = r => r.x.toFixed(2) + ',' + r.y.toFixed(2);
+  const hasTarget = rows.some(r => r.target != null);
+  const goals = rows.map((r, i) => r.target == null ? ''
+    : rows.length === 1 ? 'M0 ' + r.goalY + 'H100'
+    : 'M' + (i ? (rows[i-1].x + r.x) / 2 : 0) + ' ' + r.goalY + 'H' + (i + 1 === rows.length ? 100 : (r.x + rows[i+1].x) / 2)).join(' ');
+  const delta = Math.round((rows.at(-1).value - rows[0].value) * 100) / 100;
+  const change = delta === 0 ? 'Sem variação' : (delta > 0 ? '+' : '') + number.format(delta) + ' ' + unit;
+  const target = row.target != null ? ' · meta ' + number.format(row.target) + ' ' + unit : '';
+  const selected = number.format(row.value) + ' ' + unit;
+  const arrow = (direction, label, blocked) => glyph(direction < 0 ? 'back' : 'chevron', label + ' de ' + title,
+    'chart-step', 'data-direction="' + direction + '"' + (blocked ? ' disabled' : ''));
+  return `<div class="graph-top"><strong>${esc(title)} · ${unit}</strong>
+      ${hasTarget ? '<span class="ref-label">Meta</span>' : ''}</div>
+    <div class="plot-wrap">
+      <div class="plot" role="img" aria-label="${esc(title)} em ${unit}, de ${number.format(rows[0].value)} a ${number.format(rows.at(-1).value)} entre ${shortDate(rows[0].date)} e ${shortDate(rows.at(-1).date)}">
+        ${(max === min ? [50] : [0, 50, 100]).map(y => `<div class="plot-rule" style="top:${y}%"><span>${number.format(max - (max-min)*y/100)}</span></div>`).join('')}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          ${hasTarget ? `<path class="ref-line" d="${goals}"/>` : ''}
+          <polyline points="${rows.map(coords).join(' ')}"/>
+        </svg>
+        ${rows.length <= 24 ? rows.map(r => `<i style="left:${r.x}%;top:${r.y}%"></i>`).join('') : ''}
+        <b style="left:${row.x}%;top:${row.y}%"></b>
+      </div>
+      ${rows.length > 1 ? `<div class="plot-dates"><span>${shortDate(rows[0].date)}</span><span>${shortDate(rows.at(-1).date)}</span></div>` : ''}
+    </div>
+    <div class="graph-detail">
+      ${rows.length > 1 ? arrow(-1, 'Registro anterior', index === 0) : ''}
+      <div aria-live="polite"><small>${shortDate(row.date)}${row.note ? ' · ' + esc(row.note) : ''}</small>
+        <span><strong>${selected}</strong>${target}</span></div>
+      ${rows.length > 1 ? arrow(1, 'Próximo registro', index === rows.length - 1) : ''}
+    </div>
+    <p class="chart-caption muted">${rows.length === 1 ? 'Primeiro ponto no período. O próximo registro mostrará a tendência.'
+      : change + ' do primeiro ao último registro.'}</p>`;
+}
+
+function trainingGoalPanel(person) {
+  const options = { duration: 'Duração', warmup: 'Aquecimento', abs: 'Abdominais' };
+  const rows = person.history.map(entry => {
+    const time = { at: entry.finished, date: model.dateInputValue(entry.finished), note: 'Treino ' + entry.key };
+    if (goalTraining === 'warmup') return { ...time, value: entry.warmup?.minutes, note: model.WARMUPS[entry.warmup?.type] };
+    if (goalTraining === 'abs') return { ...time, value: entry.abs?.done, target: entry.abs?.target };
+    return { ...time, value: Math.max(1, Math.round((entry.finished - entry.started) / 60000)), target: entry.durationMinutes };
+  });
+  return `<section class="panel trend training-goals">
+    <div class="section-head"><h2>Rotina de treino</h2>${action('Ajustar', 'guide', { iconName:'settings' })}</div>
+    ${choices('goal-training', options, goalTraining, 'Indicador do treino')}
+    ${lineChart('training', options[goalTraining], goalTraining === 'abs' ? 'rep.' : 'min', rows, true)}
+    ${!person.history.length ? '<p class="muted chart-caption">Ao finalizar o treino, anote os minutos de aquecimento e os abdominais feitos.</p>' : ''}
+  </section>`;
 }
 
 const heightText = cm => cm ? (cm / 100).toFixed(2).replace('.', ',') + ' m' : '—';
@@ -520,10 +685,10 @@ function goalView() {
   const distance = latest && goal ? Math.round(Math.abs(goal - latest.kg) * 100) / 100 : null;
   const difference = distance === null ? 'Registre o peso e defina a meta para acompanhar a diferença.'
     : distance === 0 ? 'Você chegou à sua meta!' : weightText(distance) + ' até a meta';
-  return `<div class="goal-heading side-title">
+  return `<div class="goal-top"><div class="goal-heading side-title">
       <span class="tile-icon neutral">${icon('target')}</span>
-      <div><p class="eyebrow">${esc(person.name)}</p><h1>Meta de peso</h1></div>
-    </div>
+      <div><p class="eyebrow">${esc(person.name)}</p><h1>Metas e progresso</h1></div>
+    </div>${choices('goal-period', { 30: '30 dias', 90: '90 dias', all: 'Tudo' }, goalDays || 'all', 'Período dos gráficos')}</div>
     <div class="goal-grid">
       <section class="panel goal-card">
         <div class="goal-values">
@@ -538,10 +703,16 @@ function goalView() {
           ${action('Registrar peso', 'add-weight', { style: 'primary', iconName: 'plus' })}
           ${action('Meta e altura', 'weight-goal', { iconName: 'edit' })}
         </div>
+        <button type="button" class="text-btn setup-link" data-action="setup-paste">Importar peso, altura e meta por link ${icon('chevron')}</button>
       </section>
       ${weightPanel(person, false, true)}
     </div>
-    <button type="button" class="text-btn setup-link" data-action="setup-paste">Usar link de medidas ${icon('chevron')}</button>`;
+    <div class="goal-grid goal-trends">
+      ${measurementsPanel(person, false, true)}
+      ${trainingGoalPanel(person)}
+    </div>
+    <div class="goal-footer">${action('Gerar PDF', 'report', { style:'primary', iconName:'download' })}
+      ${action('Ver evolução e cargas', 'navigate', { data:'data-tab="history"', iconName:'chart' })}</div>`;
 }
 
 function weightPanel(person, readOnly, goalTab = false) {
@@ -549,12 +720,7 @@ function weightPanel(person, readOnly, goalTab = false) {
   const goal = person.weightGoal;
   const latest = entries.at(-1);
   const difference = latest && latest.kg - entries[0].kg;
-  const domain = entries.map(entry => entry.kg);
-  if (goal) domain.push(goal);
-  const min = domain.reduce((low, kg) => Math.min(low, kg), latest?.kg || 0) - 2;
-  const max = domain.reduce((high, kg) => Math.max(high, kg), latest?.kg || 0) + 2;
-  const relative = kg => (kg - min) * 100 / (max - min);
-  const series = chartSample(entries);
+  const points = entries.map(entry => ({ date: entry.date, value: entry.kg, target: goal }));
   return `<section class="panel trend weights-card">
     <div class="section-head"><h2>${goalTab ? 'Histórico de peso' : 'Peso corporal'}</h2>${readOnly || goalTab ? '' : `<div class="button-row">
       ${action('Registrar peso', 'add-weight', { style: 'primary', iconName: 'plus' })}
@@ -564,19 +730,58 @@ function weightPanel(person, readOnly, goalTab = false) {
       <div><span>Desde o primeiro registro</span><strong>${entries.length > 1 ? (difference > 0 ? '+' : '') + number.format(difference) + ' kg' : '—'}</strong></div>
       <div><span>Meta</span><strong>${goal ? number.format(goal) + ' kg' : '—'}</strong></div>
     </div>`}
-    ${latest ? `${entries.length > 1 ? `<div class="bar-chart weight-chart" aria-label="Evolução do peso corporal">
-      ${series.map(entry => '<div class="bar-col"><strong>' + number.format(entry.kg) + '</strong>'
-        + '<span class="bar-space" aria-hidden="true"><span style="--bar:' + relative(entry.kg) + '%"></span>'
-        + (goal ? '<i style="--goal-position:' + relative(goal) + '%"></i>' : '') + '</span><small>'
-        + formatShort.format(new Date(entry.date + 'T12:00:00')) + '</small></div>').join('')}
-      </div>
-      <p class="muted chart-caption">Peso em kg${goal ? ' · linha pontilhada indica a meta' : ''}${entries.length > series.length ? ' · amostra de ' + series.length + ' registros' : ''}.</p>
-      ` : '<p class="muted chart-caption">A próxima pesagem inicia o gráfico de evolução.</p>'}
-      <details class="measurements" ${goalTab ? 'open' : ''}><summary>Todos os registros de peso (${entries.length})</summary>${entries.slice().reverse().map(entry =>
+    ${latest ? `${lineChart('weight', 'Peso', 'kg', points, goalTab)}
+      <details class="measurements"><summary>Todos os registros de peso (${entries.length})</summary>${entries.slice().reverse().map(entry =>
         '<div class="measure-row"><span>' + formatDay.format(new Date(entry.date + 'T12:00:00')) + '</span><strong>'
         + number.format(entry.kg) + ' kg</strong>'
         + (readOnly ? '' : glyph('edit', 'Editar registro', 'edit-weight', 'data-date="' + esc(entry.date) + '"'))
         + '</div>').join('')}</details>` : '<p class="muted chart-caption">Registre o primeiro peso para iniciar o histórico.</p>'}
+  </section>`;
+}
+
+const measureEntries = Object.entries(model.MEASURES);
+const shortDate = date => date.split('-').reverse().join('/');
+
+function measureMetric(entries, key, label) {
+  const rows = entries.filter(entry => entry[key] != null);
+  const latest = rows.at(-1);
+  let trend = '';
+  if (rows.length > 1) {
+    const first = Date.parse(rows[0].date);
+    const range = Date.parse(latest.date) - first;
+    const values = rows.map(row => row[key]);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const points = rows.map(row => {
+      const x = 2 + 116 * (Date.parse(row.date) - first) / range;
+      const y = high === low ? 14 : 25 - 22 * (row[key] - low) / (high - low);
+      return x.toFixed(2) + ',' + y.toFixed(2);
+    });
+    const delta = Math.round((latest[key] - values[0]) * 100) / 100;
+    trend = `<svg viewBox="0 0 120 28" aria-hidden="true"><polyline points="${points.join(' ')}"/></svg>
+      <span>${delta > 0 ? '+' : ''}${number.format(delta)} cm desde ${shortDate(rows[0].date)}</span>`;
+  }
+  return `<div><span>${label}</span><strong>${latest ? number.format(latest[key]) + ' cm' : '—'}</strong>
+    <span>${latest ? shortDate(latest.date) : 'Sem registro'}</span>${trend}</div>`;
+}
+
+function measurementsPanel(person, readOnly, goalTab = false) {
+  const entries = [...(person.measurements || [])].sort((a, b) => a.date.localeCompare(b.date));
+  const available = measureEntries.filter(([key]) => entries.some(entry => entry[key] != null));
+  const metric = available.find(([key]) => key === goalMeasure)?.[0] || available[0]?.[0];
+  const graphs = goalTab && metric ? choices('goal-measure', Object.fromEntries(available), metric, 'Medida corporal')
+    + lineChart('body', model.MEASURES[metric], 'cm', entries.map(row => ({ date:row.date, value:row[metric] })), true) : '';
+  return `<section class="panel trend body-measures">
+    <div class="section-head"><h2>Medidas corporais</h2>
+      ${readOnly ? '' : action('Registrar medidas', 'add-measures', { style: 'primary', iconName: 'plus' })}</div>
+    ${entries.length ? `${graphs || '<div class="metrics">' + measureEntries.map(([key, label]) => measureMetric(entries, key, label)).join('') + '</div>'}
+      <details class="measurements"><summary>Histórico de medidas (${entries.length})</summary>
+        ${entries.reverse().map(entry => `<div class="measure-row">
+          <div><strong>${shortDate(entry.date)}</strong><p class="muted">${measureEntries.filter(([key]) => entry[key] != null)
+            .map(([key, label]) => label + ' ' + number.format(entry[key]) + ' cm').join(' · ')}</p></div>
+          ${readOnly ? '' : glyph('edit', 'Editar medidas de ' + shortDate(entry.date), 'edit-measures', 'data-date="' + entry.date + '"')}
+        </div>`).join('')}
+      </details>` : '<p class="muted">Acompanhe as circunferências do abdômen, quadril, braço e coxa em centímetros.</p>'}
   </section>`;
 }
 
@@ -588,17 +793,23 @@ function activityPanel(entries) {
   const monthKey = date => date.getFullYear() * 12 + date.getMonth();
   const byMonth = new Map();
   let logs = 0;
+  let minutes = null;
+  let abs = null;
   for (const entry of entries) {
     const key = monthKey(new Date(entry.finished));
     byMonth.set(key, (byMonth.get(key) || 0) + 1);
     logs += model.counts(entry).logged;
+    if (entry.warmup) minutes = (minutes ?? 0) + entry.warmup.minutes;
+    if (entry.abs?.done != null) abs = (abs ?? 0) + entry.abs.done;
   }
   const values = months.map(date => byMonth.get(monthKey(date)) || 0);
   const max = Math.max(1, ...values);
   const label = new Intl.DateTimeFormat('pt-BR', { month: 'short' });
   return `<section class="panel trend"><h2>Frequência de treino</h2>
     <div class="metrics"><div><span>Treinos acumulados</span><strong>${entries.length}</strong></div>
-    <div><span>Séries registradas</span><strong>${logs}</strong></div></div>
+    <div><span>Séries registradas</span><strong>${logs}</strong></div>
+    <div><span>Aquecimento</span><strong>${minutes === null ? '—' : number.format(minutes) + ' min'}</strong></div>
+    <div><span>Abdominais feitos</span><strong>${abs === null ? '—' : number.format(abs)}</strong></div></div>
     <div class="bar-chart activity-chart" aria-label="Treinos por mês nos últimos seis meses">${months.map((date, index) =>
       '<div class="bar-col"><strong>' + values[index] + '</strong><span class="bar-space" aria-hidden="true"><span style="--bar:'
       + values[index] * 100 / max + '%"></span></span><small>' + label.format(date) + '</small></div>').join('')}</div>
@@ -620,14 +831,17 @@ function historyView() {
   }
   const selected = options.get(historyKey) || options.values().next().value;
   const trend = selected ? model.results(person, selected).reverse() : [];
-  const chartTrend = chartSample(trend);
-  const max = Math.max(1, ...trend.flatMap(entry => entry.sets.map(set => set.weight)));
+  const body = selected?.unit === 'body';
+  const loads = trend.map(entry => ({ date: model.dateInputValue(entry.time), at: entry.time,
+    value: Math.max(...entry.sets.map(set => body ? set.reps : set.weight)) }));
   const other = sharedProfile();
   return `<div class="section-head history-head intro"><div><h1>Evolução<span>.</span></h1><p>Histórico de ${esc(person.name)}${readOnly ? ' · somente leitura' : ''}</p></div>
     <div class="button-row">${readOnly ? action('Minha evolução', 'own-evolution', { iconName: 'back' })
-      : (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
+      : action('Gerar PDF', 'report', { style: 'primary', iconName: 'download' })
+        + (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
         + action('Compartilhamento', 'sharing', { iconName: 'settings' })}</div></div>
     ${weightPanel(person, readOnly)}
+    ${measurementsPanel(person, readOnly)}
     ${activityPanel(entries)}
     <div class="chart-spacer"></div>
     <div class="history-grid"><section class="panel records"><h2>Sessões registradas</h2>
@@ -636,16 +850,14 @@ function historyView() {
     </section><aside>${monthView(entries)}</aside></div>
     ${selected ? `<section class="panel trend"><div class="section-head"><h2>Carga por exercício</h2>
         <label><span class="visually-hidden">Exercício</span><select id="history-exercise">${[...options].map(([key, item]) => '<option value="' + esc(key) + '"' + (item === selected ? ' selected' : '') + '>' + esc(item.name + (item.equipment ? ' · ' + item.equipment : '') + ' · ' + model.UNITS[item.unit]) + '</option>').join('')}</select></label></div>
-        <p class="muted">Maior carga por sessão · ${esc(model.UNITS[selected.unit])}${trend.length > chartTrend.length ? ' · amostra de ' + chartTrend.length + ' sessões' : ''}</p>
-        <div class="bar-chart">${chartTrend.map(entry => {
-          const load = Math.max(...entry.sets.map(set => set.weight));
-          return '<div class="bar-col"><strong>' + number.format(load) + '</strong><span class="bar-space" aria-hidden="true"><span style="--bar:' + Math.max(2, load / max * 100) + '%"></span></span><small>' + formatShort.format(entry.time) + '</small></div>';
-        }).join('')}</div>
+        <p class="muted">${esc(model.UNITS[selected.unit])}</p>
+        ${lineChart('load', body ? 'Maior série por sessão' : 'Maior carga por sessão', body ? 'rep.' : 'kg', loads)}
         <details class="last-results"><summary>Todas as sessões deste exercício (${trend.length})</summary>${trend.slice().reverse().map(entry => '<div><strong>' + formatDay.format(entry.time) + '</strong><span>' + entry.sets.map(set => number.format(set.weight) + ' kg × ' + set.reps).join(' · ') + '</span></div>').join('')}</details>
       </section>` : ''}`;
 }
 
 function render() {
+  charts.clear();
   document.documentElement.dataset.profile = state.active;
   document.querySelector('#navigation').innerHTML = [
     ['train', 'Treinar', 'dumbbell'], ['plans', 'Fichas', 'list'], ['history', 'Evolução', 'chart'], ['goal', 'Meta', 'target']
@@ -688,7 +900,7 @@ function profilesDialog() {
 function sharingDialog() {
   if (!canUseProfile(state.active)) return;
   const shared = state.profileAccess.shared[state.active];
-  openDialog('Compartilhar minha evolução', '<p>Permita que o outro perfil consulte seu peso, meta, sessões e gráficos neste aparelho.</p>'
+  openDialog('Compartilhar minha evolução', '<p>Permita que o outro perfil consulte seu peso, medidas corporais, meta, sessões e gráficos neste aparelho.</p>'
     + '<p class="muted">' + (shared ? 'Compartilhamento ativado.' : 'Compartilhamento desativado.') + '</p>'
     + action(shared ? 'Desativar compartilhamento' : 'Permitir consulta', 'sharing-toggle', { style: 'primary' }));
 }
@@ -700,9 +912,9 @@ function duoDialog() {
     <div class="setup-rows mode-choices">
       <div><h3>Dupla</h3><p>Iniciem cada ficha separadamente. Toquem nas figurinhas para mudar de pessoa quando quiserem.</p>
         ${action(state.duo && !state.together ? 'Continuar em Dupla' : 'Ativar Dupla', 'duo-on', { style: 'secondary full' })}</div>
-      <div><h3>Juntinhos</h3><p>Nas fichas ABC de 45 min, a vez muda ao concluir uma série no mesmo exercício. Nos individuais, troquem pelas figurinhas.</p>
+      <div><h3>Juntinhos</h3><p>Nas fichas ABC, os exercícios em comum vêm primeiro, em <strong class="joint-label">lilás</strong>. O app troca a vez a cada série no mesmo exercício. Nos individuais, usem as figurinhas.</p>
         ${plans ? action((running ? 'Revezar' : 'Iniciar os dois') + ' · Treino ' + plans[0].key, 'together', { style: 'primary full', iconName: 'duo' })
-        : '<p class="muted">Para revezar, é preciso ter exercícios em comum na mesma ficha ABC de 45 min. Se já iniciaram fichas diferentes, usem Dupla até terminar.</p>'}</div>
+        : '<p class="muted">Para revezar, é preciso ter exercícios em comum na mesma ficha ABC. Se já iniciaram fichas diferentes, usem Dupla até terminar.</p>'}</div>
     </div>
     ${state.duo ? action('Voltar ao modo individual', 'duo-off', { style: 'ghost full' }) : ''}`);
 }
@@ -769,6 +981,64 @@ function profileForm(index) {
     + action('Salvar perfil', 'submit', { style: 'primary', type: 'submit' }) + '</form>');
 }
 
+function measuresForm(date = model.dateInputValue()) {
+  const entry = profile().measurements?.find(row => row.date === date);
+  const today = model.dateInputValue();
+  openDialog(entry ? 'Editar medidas' : 'Registrar medidas', `
+    <form class="edit-form" data-form="measures" data-date="${entry?.date || ''}">
+      ${input('Data', 'date', date, 'type="date" required min="1900-01-01" max="' + today + '"')}
+      <p class="muted">Preencha as circunferências que mediu em centímetros. Para comparar, use sempre o mesmo lado do corpo e o mesmo ponto.</p>
+      <div class="measure-fields">${measureEntries.map(([key, label]) =>
+        input(label + ' (cm)', key, entry?.[key] != null ? number.format(entry[key]) : '',
+          'inputmode="decimal" maxlength="6" placeholder="—"')).join('')}</div>
+      ${entry ? '<small class="muted">Ao salvar, os campos apagados serão removidos deste registro.</small>' : ''}
+      <div class="button-row">
+        ${action('Salvar medidas', 'submit', { style: 'primary', type: 'submit' })}
+        ${entry ? action('Nova data', 'new-measures') + action('Excluir registro', 'delete-measures', {
+          style: 'danger', data: 'data-date="' + entry.date + '"' }) : ''}
+      </div>
+    </form>`);
+}
+
+function reportForm() {
+  const person = profile();
+  const today = model.dateInputValue();
+  const first = [...(person.weights || []), ...(person.measurements || []), ...person.history.map(entry =>
+    ({ date: model.dateInputValue(entry.finished) }))].reduce((day, row) => row.date < day ? row.date : day, today);
+  const limits = 'type="date" required min="1900-01-01" max="' + today + '"';
+  openDialog('Relatório em PDF', `<form class="edit-form report-form" data-form="report" data-first="${first}">
+    <p><strong>${esc(person.name)}</strong> · Saúde e treino</p>
+    <div class="button-row">${[[30, '30 dias'], [90, '90 dias'], [0, 'Tudo']].map(([days, label]) =>
+      action(label, 'report-period', { data: 'data-days="' + days + '"' })).join('')}</div>
+    ${input('Data inicial', 'from', tab === 'goal' && goalDays ? graphStart() : first, limits)}
+    ${input('Data final', 'to', today, limits)}
+    <p class="report-count" role="status"></p>
+    <p class="muted">Inclui as duas datas. O PDF é criado neste aparelho com o peso, as medidas e os treinos finalizados desse perfil.</p>
+    ${action('Baixar PDF', 'submit', { style: 'primary full', type: 'submit', iconName: 'download' })}
+  </form>`);
+  updateReportForm(dialog.querySelector('form'));
+}
+
+function updateReportForm(form) {
+  const from = form.elements.from.value;
+  const to = form.elements.to.value;
+  const person = profile();
+  const inRange = date => date >= from && date <= to;
+  const count = (entries, singular, plural) => entries.length + ' ' + (entries.length === 1 ? singular : plural);
+  const weights = (person.weights || []).filter(entry => inRange(entry.date));
+  const measures = (person.measurements || []).filter(entry => inRange(entry.date));
+  const sessions = person.history.filter(entry => inRange(model.dateInputValue(entry.finished)));
+  const empty = !(weights.length || measures.length || sessions.length);
+  const error = !model.validWeightDate(from) || !model.validWeightDate(to) ? 'Preencha as duas datas.'
+    : from > to ? 'A data inicial deve ser anterior ou igual à final.'
+    : to > model.dateInputValue() ? 'Escolha um período até hoje.'
+    : empty ? 'Nenhum registro nesse período. Escolha outras datas.' : '';
+  form.querySelector('.report-count').textContent = error || [count(weights, 'pesagem', 'pesagens'),
+    count(measures, 'dia com medidas', 'dias com medidas'), count(sessions, 'treino', 'treinos')].join(' · ');
+  form.querySelector('[type="submit"]').disabled = Boolean(error);
+  return !error;
+}
+
 function weightForm(date = '') {
   const entry = (profile().weights || []).find(weight => weight.date === date);
   const today = model.dateInputValue();
@@ -811,7 +1081,7 @@ function previewMeasurements(value, install = false) {
     return `<div class="side-title">${avatar(person, index)}<div><strong>${esc(person.name)}</strong>
       <p>${heightText(entry.heightCm)} · ${weightText(entry.kg)} · meta de ${weightText(entry.weightGoal)}</p></div></div>`;
   }).join('');
-  openDialog(single ? 'Seu perfil no BohMalhar' : 'Medidas dos dois perfis', `<p>Pesagem de ${formatDay.format(new Date(date + 'T12:00:00'))}</p>
+  openDialog(single ? 'Seu perfil no BohMalhar' : 'Peso, altura e meta dos dois', `<p>Pesagem de ${formatDay.format(new Date(date + 'T12:00:00'))}</p>
     <div class="setup-rows">${rows}</div>
     <p class="muted">Os dados já salvos ficam como estão. Você pode editar os valores na aba Meta.</p>
     ${install ? '<p>Para instalar no Android, abra o link original no Chrome.</p>' : ''}
@@ -854,26 +1124,35 @@ function settingsDialog() {
     ${installPrompt ? '<section class="backup">' + action('Instalar no aparelho', 'install') + '</section>' : ''}`);
 }
 
-function considerFinish() {
+function considerFinish(extrasOnly = false) {
   const session = profile().session;
   const info = model.counts(session);
-  if (!info.logged) {
+  if (!info.logged && !model.hasExtras(session) && !extrasOnly) {
     openDialog('Cancelar sessão?', '<p>Esta sessão está sem séries registradas.</p>'
-      + action('Cancelar sessão', 'cancel-session', { style: 'danger' }));
+      + '<div class="button-row">' + action('Cancelar sessão', 'cancel-session', { style: 'danger' })
+      + action('Registrar só aquecimento ou abdominais', 'finish-extras') + '</div>');
     return;
   }
   const pending = session.items.filter(item => item.logs.length < item.sets);
-  const summary = pending.length ? '<p>Exercícios que ficaram incompletos</p><ul class="pending-list">'
+  const summary = info.logged && pending.length ? '<details class="incomplete"><summary>Exercícios incompletos (' + pending.length + ')</summary><ul class="pending-list">'
     + pending.map(item => '<li>' + esc(item.name) + ' · ' + item.logs.length + '/' + item.sets
-      + (item.skipped ? ' (pulado)' : '') + '</li>').join('') + '</ul>' : '';
-  openDialog('Finalizar treino?', '<p>' + info.logged + ' de ' + info.total + ' séries registradas.</p>'
-    + summary + action('Salvar no histórico', 'finish-confirm', { style: 'primary', iconName: 'check' }));
+      + (item.skipped ? ' (pulado)' : '') + '</li>').join('') + '</ul></details>' : '';
+  openDialog('Finalizar treino?', '<p>' + esc(profile().name) + ' · '
+    + (info.logged ? info.logged + ' de ' + info.total + ' séries registradas.' : 'Sem séries. Sua próxima ficha será mantida.') + '</p>'
+    + summary + trainingForm(true)
+    + (!info.logged && model.hasExtras(session) ? action('Descartar sessão', 'discard-extras', { style:'ghost full' }) : ''));
 }
 
 function historyDetail(index) {
   const entry = historyProfile().history[index];
   if (!entry) return;
-  openDialog(entry.name, '<p>' + formatDay.format(entry.finished) + '</p><div class="history-details">'
+  const minutes = Math.max(1, Math.round((entry.finished - entry.started) / 60000));
+  const warmup = entry.warmup ? model.WARMUPS[entry.warmup.type] + (entry.warmup.type === 'none' ? '' : ' · ' + entry.warmup.minutes + ' min') : 'Sem registro';
+  const abs = entry.abs?.done == null ? 'Sem registro' : entry.abs.done + ' feitos';
+  openDialog(entry.name, '<p>' + formatDay.format(entry.finished) + ' · ' + minutes + ' min'
+    + (entry.durationMinutes ? ' · ' + entry.durationMinutes + ' min previstos' : '') + '</p><div class="history-details">'
+    + '<div><p><strong>Aquecimento</strong> · ' + warmup + '</p><p><strong>Abdominais</strong> · ' + abs
+    + (entry.abs?.target == null ? '' : ' · meta de ' + entry.abs.target) + '</p></div>'
     + entry.items.map(item => '<section><h3>' + esc(item.name) + '</h3><p class="muted">'
       + esc([item.equipment, model.UNITS[item.unit]].filter(Boolean).join(' · ')) + '</p><p>'
       + (item.logs.length ? item.logs.map(set => number.format(set.weight) + ' kg × ' + set.reps).join(' · ') : 'Sem séries')
@@ -890,7 +1169,10 @@ function actionSession(change, { reset = true, message = '', log = false } = {})
     if (person.session?.id !== id || model.current(person.session)?.runId !== item?.runId
       || model.current(person.session)?.logs.length !== item?.logs.length) throw new Error('Session changed');
     change(person.session, person, data);
-    if (!person.session) data.together = false;
+    if (!person.session) {
+      data.together = false;
+      returnToIndividual(data);
+    }
   })) return false;
   if (reset) handedOverBy = log && previous !== state.active ? previous : null;
   if (reset && item) drafts.delete(item.runId);
@@ -912,13 +1194,19 @@ function exportBackup() {
   const payload = { kind: 'bohmalhar-profile', version: 1,
     login: state.profileAccess.codes[state.active], data: profile() };
   const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  downloadFile(blob, 'bohmalhar-backup-' + new Date().toISOString().slice(0, 10) + '.json');
+  toast('Backup exportado.');
+}
+
+function downloadFile(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'bohmalhar-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+  link.download = filename;
+  document.body.append(link);
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Backup exportado.');
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 function step(button) {
@@ -1055,7 +1343,11 @@ const handlers = {
     updateQuickSet(form);
     if (form.classList.contains('editing') && !form.elements.weight.value) form.elements.weight.focus();
   },
-  later: () => { actionSession(session => model.later(session), { message: 'Exercício movido para o fim.' }); },
+  later: () => {
+    const shared = model.sharedItems(state).has(model.current(profile().session)?.runId);
+    actionSession(session => model.later(session), { message: shared
+      ? 'Adiado só para ' + profile().name + '. Adie no outro perfil para continuarem juntos.' : 'Exercício movido para o fim.' });
+  },
   skip: () => { actionSession(session => model.later(session, true), { message: 'Exercício pulado.' }); },
   swap: () => {
     const item = model.current(profile().session);
@@ -1084,28 +1376,65 @@ const handlers = {
   },
   extend: () => { actionSession(session => { session.until = Math.max(Date.now(), session.until) + 15000; }, { reset: false }); },
   'stop-rest': () => { actionSession(session => { session.until = 0; }, { reset: false }); },
-  finish: considerFinish,
+  finish: () => considerFinish(),
+  'finish-extras': () => considerFinish(true),
+  'discard-extras': () => openDialog('Descartar esta sessão?', '<p>Os registros de hoje desta sessão serão perdidos.</p>'
+    + '<div class="button-row">' + action('Voltar', 'finish') + action('Descartar sessão', 'cancel-session', { style: 'danger' }) + '</div>'),
   'cancel-session': () => {
     actionSession((session, person) => { if (!model.counts(session).logged) person.session = null; },
       { message: 'Sessão cancelada.' });
-  },
-  'finish-confirm': () => {
-    if (actionSession((_, person) => model.finish(person), { message: 'Treino salvo no histórico.' })) {
-      previewIndex = null;
-      switchTab('train');
-    }
   },
   calendar: button => {
     calendarDate = new Date(calendarDate.getFullYear(), calendarDate.getMonth() + Number(button.dataset.direction), 1);
     render();
   },
   'history-detail': (_, index) => historyDetail(index),
+  'goal-period': button => { goalDays = Number(button.dataset.key) || 0; refreshGraphs(button); },
+  'goal-measure': button => { goalMeasure = button.dataset.key; refreshGraphs(button); },
+  'goal-training': button => { goalTraining = button.dataset.key; refreshGraphs(button); },
+  'chart-step': button => {
+    const box = button.closest('[data-chart]');
+    const id = box.dataset.chart;
+    const chart = charts.get(id);
+    const direction = Number(button.dataset.direction);
+    chart.index = Math.max(0, Math.min(chart.rows.length - 1, chart.index + direction));
+    box.innerHTML = graphContent(id);
+    const next = box.querySelector('[data-direction="' + direction + '"]:enabled') || box.querySelector('button:enabled');
+    next?.focus({preventScroll:true});
+  },
+  'add-measures': () => measuresForm(),
+  'new-measures': () => measuresForm(''),
+  'edit-measures': button => measuresForm(button.dataset.date),
+  'delete-measures': button => openDialog('Excluir as medidas de ' + shortDate(button.dataset.date) + '?',
+    '<p>O peso e os treinos desse dia serão preservados.</p><div class="button-row">'
+    + action('Cancelar', 'close') + action('Excluir medidas', 'confirm-delete-measures',
+      { style: 'danger', data: 'data-date="' + button.dataset.date + '"' }) + '</div>'),
+  'confirm-delete-measures': button => {
+    if (save((_, person) => { person.measurements = person.measurements.filter(row => row.date !== button.dataset.date); })) {
+      closeDialog();
+      render();
+      toast('Medidas excluídas.');
+    }
+  },
+  report: reportForm,
+  'report-period': button => {
+    const form = button.form;
+    const days = Number(button.dataset.days);
+    const first = new Date();
+    first.setDate(first.getDate() - days + 1);
+    form.elements.from.value = days ? model.dateInputValue(first) : form.dataset.first;
+    form.elements.to.value = model.dateInputValue();
+    updateReportForm(form);
+  },
   'add-weight': () => weightForm(),
   'edit-weight': button => weightForm(button.dataset.date),
   'weight-goal': weightGoalForm,
-  'setup-paste': () => openDialog('Usar link de medidas', '<form class="edit-form" data-form="setup">'
-    + input('Cole aqui o link de medidas', 'link', '', 'required autocomplete="off" autocapitalize="off" maxlength="300"')
-    + action('Conferir medidas', 'submit', { type: 'submit', style: 'primary' }) + '</form>'),
+  'setup-paste': () => openDialog('Importar dados iniciais',
+    '<p>Se recebeu um link de configuração do BohMalhar, cole aqui para conferir o peso, a altura e a meta antes de salvar.</p>'
+    + '<p class="muted">O link contém esses valores e não sincroniza o histórico. Se já preencheu os dados, pode pular esta etapa.</p>'
+    + '<form class="edit-form" data-form="setup">'
+    + input('Link de configuração', 'link', '', 'required autocomplete="off" autocapitalize="off" maxlength="300"')
+    + action('Conferir dados', 'submit', { type: 'submit', style: 'primary' }) + '</form>'),
   'setup-confirm': () => {
     if (!pendingMeasurements) return;
     const { install, profiles } = pendingMeasurements;
@@ -1119,7 +1448,7 @@ const handlers = {
     closeDialog();
     switchTab(install || !canUseProfile(state.active) ? 'train' : 'goal');
     if (install) androidInstallDialog();
-    else toast('Medidas salvas neste aparelho. Confira a aba Meta.');
+    else toast('Dados iniciais salvos neste aparelho. Confira a aba Meta.');
   },
   'weight-delete': button => openDialog('Excluir este registro de peso?', action('Excluir registro', 'weight-delete-confirm',
     { style: 'danger', data: 'data-date="' + esc(button.dataset.date) + '"' })),
@@ -1185,6 +1514,7 @@ handlers['restore-confirm'] = () => {
     data.profiles[index] = imported;
     setDefaultProfileNames(data);
     data.together = false;
+    returnToIndividual(data);
     model.addTrainingPlans(data);
   })) return;
   pendingBackup = null;
@@ -1198,6 +1528,17 @@ handlers['restore-confirm'] = () => {
 };
 
 document.addEventListener('click', event => {
+  const plot = event.target.closest('.plot');
+  if (plot) {
+    const box = plot.closest('[data-chart]');
+    const chart = charts.get(box.dataset.chart);
+    const bounds = plot.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) * 100 / bounds.width;
+    chart.index = chart.rows.reduce((best, row, i) =>
+      Math.abs(row.x - x) < Math.abs(chart.rows[best].x - x) ? i : best, 0);
+    box.innerHTML = graphContent(box.dataset.chart);
+    return;
+  }
   const button = event.target.closest('[data-action]');
   if (!button || button.type === 'submit' || button.disabled) return;
   if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'close', 'setup-confirm', 'install'].includes(button.dataset.action)) return;
@@ -1205,6 +1546,14 @@ document.addEventListener('click', event => {
 });
 document.querySelector('#brand').addEventListener('click', () => switchTab('train'));
 document.addEventListener('change', event => {
+  if (event.target.name === 'warmupType') {
+    const minutes = event.target.form.elements.warmupMinutes;
+    if (minutes) {
+      if (minutes.disabled || !event.target.value) minutes.value = '';
+      minutes.disabled = event.target.value === 'none';
+      if (minutes.disabled) minutes.value = '0';
+    }
+  }
   if (event.target.id === 'history-exercise') {
     historyKey = event.target.value;
     render();
@@ -1213,6 +1562,7 @@ document.addEventListener('change', event => {
   if (event.target.id === 'backup-file' && event.target.files[0]) readBackup(event.target.files[0]);
 });
 document.addEventListener('input', event => {
+  if (event.target.form?.dataset.form === 'report') updateReportForm(event.target.form);
   if (event.target.form?.id === 'log-form') {
     event.target.setCustomValidity('');
     currentDraft()[event.target.name] = event.target.value;
@@ -1257,8 +1607,53 @@ document.addEventListener('submit', async event => {
   const data = new FormData(form);
   if (!canUseProfile(state.active)) return;
   const field = name => String(data.get(name) ?? '').trim();
+  if (kind === 'training' || kind === 'finish') {
+    saveTraining(form, field);
+    return;
+  }
   if (kind === 'setup') {
     previewMeasurements(field('link'));
+    return;
+  }
+  if (kind === 'report') {
+    if (!updateReportForm(form)) return;
+    try {
+      const from = field('from');
+      const to = field('to');
+      const pdf = createReport(profile(), from, to);
+      downloadFile(pdf, 'BohMalhar-' + state.profileAccess.codes[state.active] + '-' + from + '-' + to + '.pdf');
+      closeDialog();
+      toast('PDF gerado. Confira os downloads do navegador.');
+    } catch {
+      toast('Não foi possível gerar o PDF. Tente um período menor.');
+    }
+    return;
+  }
+  if (kind === 'measures') {
+    const date = field('date');
+    const original = form.dataset.date;
+    if (!model.validWeightDate(date) || date > model.dateInputValue()) return toast('Informe uma data válida até hoje.');
+    if (date !== original && profile().measurements?.some(row => row.date === date)) {
+      return toast('Já há medidas nesse dia. Edite o registro no histórico ou escolha outra data.');
+    }
+    const values = {};
+    for (const [key, label] of measureEntries) {
+      if (!field(key)) continue;
+      const value = parseField(field(key));
+      if (!(value >= 1 && value <= 400)) {
+        form.elements[key].focus();
+        return toast(label + ' deve ter de 1 a 400 cm, com até duas casas decimais.');
+      }
+      values[key] = value;
+    }
+    if (!Object.keys(values).length) return toast('Preencha pelo menos uma medida.');
+    if (save((_, person) => {
+      if (!model.setMeasurements(person, date, values, original)) throw new Error('Invalid measurements');
+    })) {
+      closeDialog();
+      render();
+      toast('Medidas salvas.');
+    }
     return;
   }
   if (kind === 'weight' || kind === 'goal') {
@@ -1424,14 +1819,14 @@ function refreshTimers() {
   const session = profile().session;
   const budget = document.querySelector('.session-clock');
   if (budget && session) {
-    const end = session.started + 45 * 60000;
+    const end = model.sessionEnd(profile());
     const value = clockText(end);
     const display = budget.querySelector('strong');
     if (display.textContent !== value) display.textContent = value;
-    if (now >= end && budget.dataset.action !== 'finish') {
-      budget.querySelector('span').textContent = 'Finalizar';
-      budget.dataset.action = 'finish';
-      budget.title = '45 minutos de treino';
+    const expired = now >= end;
+    if (budget.classList.contains('expired') !== expired) {
+      budget.classList.toggle('expired', expired);
+      budget.querySelector('span').textContent = expired ? 'Tempo!' : 'Restam';
     }
   }
   const caption = document.querySelector('#rest-caption');
