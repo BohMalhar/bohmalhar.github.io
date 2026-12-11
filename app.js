@@ -1,5 +1,5 @@
 import * as model from './model.js?v=6';
-import { PERSONS, profileCode, codeFromLegacyLogin, inferProfileCodes, migrateProfileAccess } from './profiles.js?v=6';
+import { PERSONS, codeFromLegacyLogin, inferProfileCodes, migrateProfileAccess } from './profiles.js?v=6';
 
 const STORAGE = 'bohmalhar.v1';
 const main = document.querySelector('#main');
@@ -116,16 +116,16 @@ function switchTab(next) {
   window.scrollTo(0, 0);
 }
 
-function setProfile(index, entering = false) {
+function setProfile(index) {
   if (index !== 0 && index !== 1) return false;
-  if (!canUseProfile(index) && !entering) {
-    openDialog('Entrar na BohMalhar', accessFields());
-    return false;
+  if (state.active === index && canUseProfile(index)) {
+    closeDialog();
+    return true;
   }
   if (!save(data => {
     data.active = index;
     const remembered = data.profileAccess.remembered;
-    if (entering && !remembered.includes(index)) remembered.push(index);
+    if (!remembered.includes(index)) remembered.push(index);
   })) return false;
   planIndex = previewIndex = null;
   historyKey = '';
@@ -477,14 +477,18 @@ function render() {
     ['train', 'Treinar', 'dumbbell'], ['plans', 'Fichas', 'list'], ['history', 'Evolução', 'chart']
   ].map(([id, label, symbol]) => '<button type="button" data-action="navigate" data-tab="' + id + '"'
     + (tab === id ? ' aria-current="page"' : '') + '>' + icon(symbol) + '<span>' + label + '</span></button>').join('');
-  document.querySelector('#profile-control').innerHTML = '<button type="button" class="profile-btn" data-action="profiles" aria-haspopup="dialog">'
+  const profileControl = document.querySelector('#profile-control');
+  profileControl.innerHTML = '<button type="button" class="profile-btn" data-action="profiles" aria-haspopup="dialog">'
     + avatar(profile(), state.active) + '<span>' + esc(profile().name) + '</span>' + icon('down') + '</button>';
   const unlocked = canUseProfile(state.active);
+  profileControl.hidden = !unlocked;
   document.querySelector('#navigation').hidden = !unlocked;
   document.querySelector('.footer button').hidden = !unlocked;
   if (!unlocked) {
-    main.innerHTML = '<section class="panel lock-screen"><h1>Entrar na BohMalhar</h1>'
-      + accessFields() + '</section>';
+    main.innerHTML = '<section class="panel lock-screen"><h1>Escolha seu perfil</h1><div class="profile-choices">'
+      + state.profiles.map((person, index) => '<button type="button" class="profile-choice" data-action="profile-switch" data-index="' + index + '">'
+        + avatar(person, index) + '<span>' + esc(person.name) + '</span></button>').join('')
+      + '</div></section>';
     return;
   }
   main.innerHTML = tab === 'plans' ? plansView() : tab === 'history' ? historyView() :
@@ -496,20 +500,13 @@ function render() {
 function profilesDialog() {
   const other = sharedProfile();
   openDialog('Perfis', '<div class="profile-list">' + state.profiles.map((person, i) =>
-    '<div class="profile-line">' + avatar(person, i) + '<button type="button" class="text-btn person-name" data-action="profile-switch" data-index="' + i + '">'
-    + esc(person.name) + (!canUseProfile(i) ? ' · Entrar'
-      : state.active === i ? ' ' + icon('check') : '') + '</button>'
+    '<div class="profile-line"><button type="button" class="text-btn person-name" data-action="profile-switch" data-index="' + i + '">'
+    + avatar(person, i) + '<span>' + esc(person.name) + '</span>'
+    + (state.active === i ? icon('check') : '') + '</button>'
     + (canUseProfile(i) ? glyph('edit', 'Editar ' + person.name, 'edit-profile', 'data-index="' + i + '"') : '') + '</div>').join('')
     + '</div><div class="button-row">' + (canUseProfile(state.active) ? action('Dados e preferências', 'settings', { iconName: 'settings' }) : '')
     + (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
     + (canUseProfile(state.active) ? action('Sair da minha conta', 'logout') : '') + '</div>');
-}
-
-function accessFields() {
-  return '<form class="edit-form" data-form="access">'
-    + '<p class="muted">Su digita <strong>su</strong> e Guilherme digita <strong>gui</strong>.</p>'
-    + input('Seu perfil', 'code', '', 'autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="su ou gui" required')
-    + action('Entrar', 'submit', { type: 'submit', style: 'primary' }) + '</form>';
 }
 
 function sharingDialog() {
@@ -518,15 +515,6 @@ function sharingDialog() {
   openDialog('Compartilhar minha evolução', '<p>Permita que o outro perfil consulte seu peso, meta, sessões e gráficos neste aparelho.</p>'
     + '<p class="muted">' + (shared ? 'Compartilhamento ativado.' : 'Compartilhamento desativado.') + '</p>'
     + action(shared ? 'Desativar compartilhamento' : 'Permitir consulta', 'sharing-toggle', { style: 'primary' }));
-}
-
-function enterProfile(value) {
-  const code = profileCode(value);
-  if (!code) {
-    toast('Digite su ou gui para entrar.');
-    return;
-  }
-  setProfile(state.profileAccess.codes.indexOf(code), true);
 }
 
 function duoDialog() {
@@ -688,7 +676,7 @@ function step(button) {
 const handlers = {
   navigate: button => switchTab(button.dataset.tab),
   profiles: profilesDialog,
-  'profile-switch': (_, index) => { closeDialog(); setProfile(index); },
+  'profile-switch': (_, index) => setProfile(index),
   'edit-profile': (_, index) => { if (canUseProfile(index)) profileForm(index); },
   logout: () => {
     if (!save(data => {
@@ -947,10 +935,6 @@ document.addEventListener('submit', async event => {
   if (form.id !== 'log-form' && !kind) return;
   event.preventDefault();
   const data = new FormData(form);
-  if (kind === 'access') {
-    enterProfile(data.get('code'));
-    return;
-  }
   if (!canUseProfile(state.active)) return;
   const field = name => String(data.get(name) ?? '').trim();
   if (kind === 'weight' || kind === 'goal') {

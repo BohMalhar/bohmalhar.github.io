@@ -4,7 +4,7 @@ App de musculação em português para dois perfis. Abra [BohMalhar](https://boh
 
 Cada exercício da ficha inicial tem uma imagem ilustrativa do tipo de equipamento. Em **Fichas**, abra a ficha e toque no exercício para escolher outra referência ou anexar sua própria foto do aparelho. A aba **Evolução** acompanha peso corporal, meta em kg, frequência, calendário e cargas por exercício.
 
-Na tela de entrada, Su digita **su** e Guilherme digita **gui**. O navegador lembra a seleção. **Sair da minha conta** volta à tela de entrada e preserva os registros. Em **Evolução → Compartilhamento**, cada pessoa pode liberar sua evolução para consulta pelo outro perfil neste aparelho. A consulta mantém o perfil ativo.
+Na tela de entrada, toque na figurinha da Su ou do Guilherme para entrar no perfil. O navegador lembra a seleção. **Sair da minha conta** volta à tela de entrada e preserva os registros. Em **Evolução → Compartilhamento**, cada pessoa pode liberar sua evolução para consulta pelo outro perfil neste aparelho. A consulta mantém o perfil ativo.
 
 Os dois perfis têm figurinhas padrão. Em **Editar perfil**, escolha uma imagem própria ou volte à figurinha padrão.
 
