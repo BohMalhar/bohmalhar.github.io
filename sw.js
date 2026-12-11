@@ -1,6 +1,6 @@
-const CACHE = 'bohmalhar-v5';
+const CACHE = 'bohmalhar-v6';
 const SHELL = [
-  './', './index.html', './model.js', './auth.js?v=3', './app.js?v=5', './styles.css?v=4', './gym-hero.jpg',
+  './', './index.html', './model.js?v=6', './profiles.js?v=6', './app.js?v=6', './styles.css?v=4', './gym-hero.jpg',
   './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './type.css', './dm-sans.woff2', './manrope.woff2', './avatar-guilherme.png', './avatar-suelen.png',
   ...['bench-press', 'dumbbells', 'pec-deck', 'cable', 'pulldown', 'cable-row',

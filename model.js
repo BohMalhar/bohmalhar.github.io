@@ -1,3 +1,5 @@
+import { validProfileAccess } from './profiles.js?v=6';
+
 const uid = () => globalThis.crypto?.randomUUID?.()
   || Date.now().toString(36) + Math.random().toString(36).slice(2);
 
@@ -242,6 +244,7 @@ const validUndo = session => {
 
 export function validBackup(data) {
   return data?.version === 1 && [0, 1].includes(data.active) && bool(data.duo)
+    && (data.profileAccess === undefined || validProfileAccess(data.profileAccess))
     && data.alerts && ['sound', 'vibrate', 'notification'].every(key => bool(data.alerts[key]))
     && Array.isArray(data.profiles) && data.profiles.length === 2 && data.profiles.every(profile =>
       profile && str(profile.name) && photo(profile.photo)

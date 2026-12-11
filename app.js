@@ -1,6 +1,5 @@
-import * as model from './model.js';
-import { ACCOUNT_STORAGE, LEGACY_ACCOUNT_STORAGE, checkPassword, createAccount, emptyAccess,
-  readAccess, validLogin } from './auth.js?v=3';
+import * as model from './model.js?v=6';
+import { PERSONS, profileCode, codeFromLegacyLogin, inferProfileCodes, migrateProfileAccess } from './profiles.js?v=6';
 
 const STORAGE = 'bohmalhar.v1';
 const main = document.querySelector('#main');
@@ -31,16 +30,16 @@ const glyph = (name, label, actionName, data = '') =>
   + '" data-action="' + actionName + '" ' + data + '>' + icon(name) + '</button>';
 
 let state;
-let hasLocalData = false;
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE));
   if (saved && !model.validBackup(saved)) throw new Error('Invalid storage');
   state = saved || model.initialState();
-  hasLocalData = Boolean(saved);
 } catch {
   state = model.initialState();
   notice.textContent = 'Os dados anteriores não puderam ser carregados.';
 }
+state.profileAccess ||= await migrateProfileAccess(state.profiles);
+setDefaultProfileNames(state);
 
 let tab = 'train';
 let planIndex = null;
@@ -54,46 +53,25 @@ let installPrompt;
 let draft;
 let registration;
 let announced = new Map();
-let access = readAccess();
-const portraits = new Map([
-  ['guilherme', './avatar-guilherme.png'],
-  ['suelen', './avatar-suelen.png']
-]);
-const portraitByLogin = new Map([
-  ['f2047cce8b94296694f72b170efe4eee1b8e7304b64ffc94519cb92a6ad2c5d5', 'guilherme'],
-  ['7ad1c75970b7ce3c44a2d3e6e7dce4e7202411de0ef6fa03e3ac283c630dd950', 'suelen']
-]);
-let accountPortraits = await loadAccountPortraits(access);
 
 const profile = () => state.profiles[state.active];
-const canUseProfile = index => access ? access.remembered.includes(index) : hasLocalData;
-const sharedProfile = () => access?.remembered.includes(state.active) && access.shared[1 - state.active]
+const canUseProfile = index => state.profileAccess.remembered.includes(index);
+const sharedProfile = () => canUseProfile(state.active) && state.profileAccess.shared[1 - state.active]
   ? 1 - state.active : null;
 const selectedPlan = () => profile().plans[previewIndex ?? profile().next];
-const initials = name => name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
 
-async function loadAccountPortraits(data) {
-  if (!data || !globalThis.crypto?.subtle) return [];
-  return Promise.all(data.accounts.map(async account => {
-    if (!account) return '';
-    try {
-      const input = new TextEncoder().encode('bohmalhar:avatar:' + account.login);
-      const digest = await crypto.subtle.digest('SHA-256', input);
-      const identifier = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-      return portraits.get(portraitByLogin.get(identifier)) || '';
-    } catch { return ''; }
-  }));
-}
-
-function defaultPortrait(person, index) {
-  const firstName = person.name.trim().split(/\s+/, 1)[0].toLocaleLowerCase('pt-BR');
-  return accountPortraits[index] || portraits.get(firstName) || '';
+function setDefaultProfileNames(data) {
+  data.profiles.forEach((person, index) => {
+    const previousLogin = data.profileAccess.legacyLogins[index];
+    if (/^Perfil [12]$/.test(person.name) || person.name === previousLogin) {
+      person.name = PERSONS[data.profileAccess.codes[index]].name;
+    }
+  });
 }
 
 function avatar(person, index) {
-  const photo = person.photo || defaultPortrait(person, index);
-  const content = photo ? '<img alt="" src="' + esc(photo) + '">' : esc(initials(person.name));
-  return '<span class="avatar avatar-' + index + '" aria-hidden="true">' + content + '</span>';
+  const photo = person.photo || PERSONS[state.profileAccess.codes[index]].portrait;
+  return '<span class="avatar avatar-' + index + '" aria-hidden="true"><img alt="" src="' + esc(photo) + '"></span>';
 }
 
 function toast(message) {
@@ -110,11 +88,18 @@ function save(change) {
     const currentState = raw ? JSON.parse(raw) : state;
     if (!model.validBackup(currentState)) throw new Error('Invalid storage');
     const next = structuredClone(currentState);
+    next.profileAccess ||= structuredClone(state.profileAccess);
+    if (!currentState.profileAccess) setDefaultProfileNames(next);
     change(next, next.profiles[next.active]);
     if (!model.validBackup(next)) throw new Error('Invalid change');
     localStorage.setItem(STORAGE, JSON.stringify(next));
     state = next;
-    hasLocalData = true;
+    if (!raw || !currentState.profileAccess) {
+      try {
+        localStorage.removeItem('bohmalhar.accounts.v2');
+        localStorage.removeItem('bohmalhar.accounts.v1');
+      } catch { /* The new profile selection has already been saved. */ }
+    }
     return true;
   } catch {
     toast('Não foi possível salvar. Verifique o espaço ou as permissões do navegador.');
@@ -131,18 +116,24 @@ function switchTab(next) {
   window.scrollTo(0, 0);
 }
 
-function setProfile(index) {
-  if (![0, 1].includes(index)) return;
-  if (!canUseProfile(index)) {
-    accessForm(index);
-    return;
+function setProfile(index, entering = false) {
+  if (index !== 0 && index !== 1) return false;
+  if (!canUseProfile(index) && !entering) {
+    openDialog('Entrar na BohMalhar', accessFields());
+    return false;
   }
-  if (!save(data => { data.active = index; })) return;
+  if (!save(data => {
+    data.active = index;
+    const remembered = data.profileAccess.remembered;
+    if (entering && !remembered.includes(index)) remembered.push(index);
+  })) return false;
   planIndex = previewIndex = null;
   historyKey = '';
   viewedProfile = null;
   draft = null;
+  closeDialog();
   render();
+  return true;
 }
 
 function openDialog(title, body) {
@@ -461,7 +452,7 @@ function historyView() {
   return `<div class="section-head history-head intro"><div><h1>Evolução<span>.</span></h1><p>Histórico de ${esc(person.name)}${readOnly ? ' · somente leitura' : ''}</p></div>
     <div class="button-row">${readOnly ? action('Minha evolução', 'own-evolution', { iconName: 'back' })
       : (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
-        + (access ? action('Compartilhamento', 'sharing', { iconName: 'settings' }) : '')}</div></div>
+        + action('Compartilhamento', 'sharing', { iconName: 'settings' })}</div></div>
     ${weightPanel(person, readOnly)}
     ${activityPanel(entries)}
     <div class="chart-spacer"></div>
@@ -493,7 +484,7 @@ function render() {
   document.querySelector('.footer button').hidden = !unlocked;
   if (!unlocked) {
     main.innerHTML = '<section class="panel lock-screen"><h1>Entrar na BohMalhar</h1>'
-      + accessFields(access?.accounts[state.active] ? null : state.active) + '</section>';
+      + accessFields() + '</section>';
     return;
   }
   main.innerHTML = tab === 'plans' ? plansView() : tab === 'history' ? historyView() :
@@ -506,111 +497,36 @@ function profilesDialog() {
   const other = sharedProfile();
   openDialog('Perfis', '<div class="profile-list">' + state.profiles.map((person, i) =>
     '<div class="profile-line">' + avatar(person, i) + '<button type="button" class="text-btn person-name" data-action="profile-switch" data-index="' + i + '">'
-    + esc(person.name) + (!canUseProfile(i) ? (access?.accounts[i] ? ' · Entrar' : ' · Primeiro acesso')
+    + esc(person.name) + (!canUseProfile(i) ? ' · Entrar'
       : state.active === i ? ' ' + icon('check') : '') + '</button>'
     + (canUseProfile(i) ? glyph('edit', 'Editar ' + person.name, 'edit-profile', 'data-index="' + i + '"') : '') + '</div>').join('')
     + '</div><div class="button-row">' + (canUseProfile(state.active) ? action('Dados e preferências', 'settings', { iconName: 'settings' }) : '')
-    + (!access && hasLocalData ? action('Configurar meu login', 'configure-access', { style: 'primary' }) : '')
     + (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
-    + (access?.remembered.includes(state.active) ? action('Sair da minha conta', 'logout') : '') + '</div>');
+    + (canUseProfile(state.active) ? action('Sair da minha conta', 'logout') : '') + '</div>');
 }
 
-function accessFields(index, loginHint = '') {
-  const account = index === null ? null : access?.accounts[index];
-  const creating = index !== null && !account;
-  const person = state.profiles[index];
-  const name = person && !/^Perfil [12]$/.test(person.name) ? person.name : '';
-  const canAddProfile = index === null && access?.accounts.some(account => !account);
-  return '<form class="edit-form" method="post" data-form="access" data-create="' + creating + '" data-account="' + (index ?? '') + '">'
-    + (creating ? '<p class="muted">No primeiro acesso, escolha o login e a senha deste perfil.</p>'
-      + input('Nome do perfil (opcional)', 'name', name, 'autocomplete="nickname" maxlength="32"') : '')
-    + input('Login', 'login', account?.login || loginHint, 'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required' + (account ? ' readonly' : ''))
-    + input('Senha', 'password', '', 'type="password" maxlength="256" required '
-      + (creating ? 'autocomplete="new-password" minlength="6"' : 'autocomplete="current-password"'))
-    + '<p class="muted">O acesso fica lembrado neste aparelho.</p>'
-    + action(creating ? 'Configurar e entrar' : 'Entrar', 'submit', { type: 'submit', style: 'primary' })
-    + (canAddProfile ? action('Configurar outro perfil', 'add-profile') : '') + '</form>';
-}
-
-function accessForm(index, loginHint = '') {
-  openDialog(access?.accounts[index] ? 'Entrar no perfil' : 'Primeiro acesso', accessFields(index, loginHint));
+function accessFields() {
+  return '<form class="edit-form" data-form="access">'
+    + '<p class="muted">Su digita <strong>su</strong> e Guilherme digita <strong>gui</strong>.</p>'
+    + input('Seu perfil', 'code', '', 'autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="su ou gui" required')
+    + action('Entrar', 'submit', { type: 'submit', style: 'primary' }) + '</form>';
 }
 
 function sharingDialog() {
-  if (!access?.accounts[state.active]) return;
-  const shared = access.shared[state.active];
+  if (!canUseProfile(state.active)) return;
+  const shared = state.profileAccess.shared[state.active];
   openDialog('Compartilhar minha evolução', '<p>Permita que o outro perfil consulte seu peso, meta, sessões e gráficos neste aparelho.</p>'
     + '<p class="muted">' + (shared ? 'Compartilhamento ativado.' : 'Compartilhamento desativado.') + '</p>'
     + action(shared ? 'Desativar compartilhamento' : 'Permitir consulta', 'sharing-toggle', { style: 'primary' }));
 }
 
-async function signIn(form, data) {
-  const current = readAccess() || emptyAccess();
-  const setupForm = form.dataset.create === 'true';
-  const login = String(data.get('login') || '').trim().toLowerCase();
-  const password = String(data.get('password') || '');
-  const name = String(data.get('name') || '').trim();
-  const slot = form.dataset.account === '' ? null : Number(form.dataset.account);
-  const existing = current.accounts.findIndex(account => account?.login === login);
-  const creating = existing < 0 && setupForm;
-  const index = creating ? slot : existing;
-  const submit = form.querySelector('button[type="submit"]');
-  submit.disabled = true;
-  try {
-    const previous = localStorage.getItem(ACCOUNT_STORAGE);
-    if (!validLogin(login)) {
-      toast('Use um login de 3 a 32 caracteres com letras, números, ponto, hífen ou sublinhado.');
-      return;
-    }
-    if (existing < 0 && !setupForm) {
-      const available = current.accounts.indexOf(null);
-      if (available >= 0) accessForm(available, login);
-      toast('Este login ainda não foi cadastrado neste aparelho.');
-      return;
-    }
-    if (creating) {
-      if (![0, 1].includes(index) || current.accounts[index]) {
-        toast('Este perfil já foi configurado. Abra o menu de perfis para entrar.');
-        return;
-      }
-      if (password.length < 6 || password.length > 256 || name.length > 32) {
-        toast('Use uma senha de pelo menos 6 caracteres.');
-        return;
-      }
-      current.accounts[index] = await createAccount(login, password);
-    } else if (!await checkPassword(current.accounts[index], password)) {
-      toast('A senha não confere para este login neste aparelho.');
-      return;
-    }
-    if (!form.isConnected || (dialog.contains(form) && !dialog.open)) return;
-    if (previous !== localStorage.getItem(ACCOUNT_STORAGE)) {
-      toast('Os acessos foram atualizados em outra aba. Tente novamente.');
-      return;
-    }
-    if (!current.remembered.includes(index)) current.remembered.push(index);
-    localStorage.setItem(ACCOUNT_STORAGE, JSON.stringify(current));
-    if (!save(next => {
-      if (creating) {
-        const priorName = next.profiles[index].name;
-        next.profiles[index].name = name || (/^Perfil [12]$/.test(priorName) ? login : priorName);
-      }
-      next.active = index;
-    })) {
-      if (previous) localStorage.setItem(ACCOUNT_STORAGE, previous);
-      else localStorage.removeItem(ACCOUNT_STORAGE);
-      return;
-    }
-    access = readAccess();
-    accountPortraits = await loadAccountPortraits(access);
-    closeDialog();
-    previewIndex = planIndex = null;
-    historyKey = '';
-    viewedProfile = null;
-    draft = null;
-    render();
-    toast('Perfil aberto neste aparelho.');
-  } catch { toast('Não foi possível entrar neste navegador.'); }
-  finally { submit.disabled = false; }
+function enterProfile(value) {
+  const code = profileCode(value);
+  if (!code) {
+    toast('Digite su ou gui para entrar.');
+    return;
+  }
+  setProfile(state.profileAccess.codes.indexOf(code), true);
 }
 
 function duoDialog() {
@@ -660,7 +576,7 @@ function profileForm(index) {
   openDialog('Editar perfil', '<form class="edit-form" data-form="profile" data-index="' + index + '">'
     + '<div class="profile-photo-preview">' + avatar(person, index) + '</div>'
     + input('Nome', 'name', person.name, 'required maxlength="32"')
-    + photoInput('Foto do perfil', person.photo, defaultPortrait(person, index) ? 'Voltar à figurinha padrão' : undefined)
+    + photoInput('Foto do perfil', person.photo, 'Voltar à figurinha padrão')
     + action('Salvar perfil', 'submit', { style: 'primary', type: 'submit' }) + '</form>');
 }
 
@@ -693,12 +609,11 @@ function settingsDialog() {
       '<label class="check"><input type="checkbox" name="' + key + '"' + (state.alerts[key] ? ' checked' : '') + '> ' + label + '</label>').join('')}
     <p class="muted">Os alertas dependem do navegador enquanto o app está em uso.</p></fieldset>
     ${action('Salvar preferências', 'submit', { style: 'primary', type: 'submit' })}</form>
-    <section class="backup"><h3>Cópia de segurança</h3><p>Exporte ${access ? 'os dados do perfil atual' : 'os dados dos dois perfis'}. Para transferir a outro aparelho, restaure o arquivo lá.</p>
+    <section class="backup"><h3>Cópia de segurança</h3><p>Exporte os dados do perfil atual. Para transferir a outro aparelho, restaure o arquivo lá.</p>
       <div class="button-row">${action('Exportar dados', 'export')} ${action('Restaurar backup', 'import')}</div>
       <input id="backup-file" type="file" accept=".json,application/json" hidden>
     </section>
-    <section class="backup">${access
-      ? action('Compartilhamento', 'sharing') : action('Configurar meu login', 'configure-access')}</section>
+    <section class="backup">${action('Compartilhamento', 'sharing')}</section>
     ${installPrompt ? '<section class="backup">' + action('Instalar no aparelho', 'install') + '</section>' : ''}`);
 }
 
@@ -747,8 +662,8 @@ function actionSession(change, { reset = true, message = '' } = {}) {
 
 function exportBackup() {
   if (!canUseProfile(state.active)) return;
-  const payload = access ? { kind: 'bohmalhar-profile', version: 1,
-    login: access.accounts[state.active].login, data: profile() } : state;
+  const payload = { kind: 'bohmalhar-profile', version: 1,
+    login: state.profileAccess.codes[state.active], data: profile() };
   const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -775,37 +690,22 @@ const handlers = {
   profiles: profilesDialog,
   'profile-switch': (_, index) => { closeDialog(); setProfile(index); },
   'edit-profile': (_, index) => { if (canUseProfile(index)) profileForm(index); },
-  'configure-access': () => accessForm(state.active),
-  'add-profile': () => {
-    const available = access?.accounts.indexOf(null) ?? -1;
-    if (available >= 0) accessForm(available);
-  },
   logout: () => {
-    const next = readAccess();
-    if (!next?.remembered.includes(state.active)) return;
-    next.remembered = next.remembered.filter(index => index !== state.active);
-    try {
-      localStorage.setItem(ACCOUNT_STORAGE, JSON.stringify(next));
-      access = next;
-      previewIndex = planIndex = null;
-      draft = null;
-      closeDialog();
-      switchTab('train');
-    } catch { toast('Não foi possível encerrar o acesso neste navegador.'); }
+    if (!save(data => {
+      data.profileAccess.remembered = data.profileAccess.remembered.filter(index => index !== data.active);
+    })) return;
+    previewIndex = planIndex = null;
+    draft = null;
+    closeDialog();
+    switchTab('train');
   },
   sharing: sharingDialog,
   'sharing-toggle': () => {
-    const next = readAccess();
-    if (!next?.remembered.includes(state.active)) return;
-    const enable = !next.shared[state.active];
-    next.shared[state.active] = enable;
-    try {
-      localStorage.setItem(ACCOUNT_STORAGE, JSON.stringify(next));
-      access = next;
-      closeDialog();
-      render();
-      toast(enable ? 'Sua evolução foi compartilhada neste aparelho.' : 'Compartilhamento desativado.');
-    } catch { toast('O navegador não conseguiu salvar a preferência.'); }
+    if (!save(data => { data.profileAccess.shared[data.active] = !data.profileAccess.shared[data.active]; })) return;
+    closeDialog();
+    render();
+    toast(state.profileAccess.shared[state.active]
+      ? 'Sua evolução foi compartilhada neste aparelho.' : 'Compartilhamento desativado.');
   },
   'shared-evolution': () => {
     const other = sharedProfile();
@@ -952,43 +852,47 @@ async function readBackup(file) {
     if (file.size > 8 * 1024 * 1024) throw new Error('Large file');
     const data = JSON.parse(await file.text());
     const index = state.active;
-    let next = data;
-    if (access) {
-      const imported = model.validBackup(data) ? data.profiles[index]
-        : data.kind === 'bohmalhar-profile' && data.version === 1 && data.login === access.accounts[index].login ? data.data : null;
-      if (!imported) throw new Error('Invalid profile backup');
-      next = structuredClone(state);
-      next.profiles[index] = imported;
+    const code = state.profileAccess.codes[index];
+    let imported;
+    if (model.validBackup(data)) {
+      const codes = data.profileAccess?.codes || inferProfileCodes(data.profiles);
+      imported = data.profiles[codes.indexOf(code)];
+    } else if (data?.kind === 'bohmalhar-profile' && data.version === 1 && typeof data.login === 'string') {
+      const legacyLogin = state.profileAccess.legacyLogins[index];
+      if (data.login === legacyLogin || await codeFromLegacyLogin(data.login) === code) imported = data.data;
     }
+    const next = structuredClone(state);
+    next.profiles[index] = imported;
     if (!model.validBackup(next)) throw new Error('Invalid backup');
-    pendingBackup = next;
-    openDialog('Restaurar a cópia de segurança?', '<p>Os dados ' + (access ? 'do perfil atual' : 'dos dois perfis')
-      + ' neste navegador serão substituídos pelos dados do arquivo.</p>'
+    if (state.active !== index || !canUseProfile(index)) return;
+    pendingBackup = { index, imported };
+    openDialog('Restaurar a cópia de segurança?', '<p>Os dados do perfil atual neste navegador serão substituídos pelos dados do arquivo.</p>'
       + '<div class="button-row">' + action('Restaurar dados', 'restore-confirm', { style: 'danger' })
       + action('Exportar dados atuais', 'export') + '</div>');
   } catch { toast('Arquivo inválido ou incompatível com esta versão da BohMalhar.'); }
 }
 handlers['restore-confirm'] = () => {
   if (!pendingBackup) return;
-  try {
-    localStorage.setItem(STORAGE, JSON.stringify(pendingBackup));
-    state = pendingBackup;
-    hasLocalData = true;
-    pendingBackup = null;
-    planIndex = previewIndex = null;
-    historyKey = '';
-    draft = null;
-    announced.clear();
-    closeDialog();
-    switchTab('train');
-    toast('Backup restaurado.');
-  } catch { toast('Não foi possível restaurar. Verifique o espaço disponível no navegador.'); }
+  const { index, imported } = pendingBackup;
+  if (!save(data => {
+    if (data.active !== index || !data.profileAccess.remembered.includes(index)) throw new Error('Profile changed');
+    data.profiles[index] = imported;
+    setDefaultProfileNames(data);
+  })) return;
+  pendingBackup = null;
+  planIndex = previewIndex = null;
+  historyKey = '';
+  draft = null;
+  announced.clear();
+  closeDialog();
+  switchTab('train');
+  toast('Backup restaurado.');
 };
 
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || button.type === 'submit' || button.disabled) return;
-  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'add-profile', 'close'].includes(button.dataset.action)) return;
+  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'close'].includes(button.dataset.action)) return;
   handlers[button.dataset.action]?.(button, Number(button.dataset.index));
 });
 document.querySelector('#brand').addEventListener('click', () => switchTab('train'));
@@ -1044,7 +948,7 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   const data = new FormData(form);
   if (kind === 'access') {
-    await signIn(form, data);
+    enterProfile(data.get('code'));
     return;
   }
   if (!canUseProfile(state.active)) return;
@@ -1211,29 +1115,15 @@ function connectionStatus() {
 window.addEventListener('online', connectionStatus);
 window.addEventListener('offline', connectionStatus);
 document.addEventListener('visibilitychange', refreshTimers);
-window.addEventListener('storage', async event => {
-  if ([ACCOUNT_STORAGE, LEGACY_ACCOUNT_STORAGE].includes(event.key)) {
-    const next = readAccess();
-    access = next;
-    const nextPortraits = await loadAccountPortraits(next);
-    if (access !== next) return;
-    accountPortraits = nextPortraits;
-    if (!canUseProfile(state.active)) {
-      tab = 'train';
-      viewedProfile = previewIndex = planIndex = null;
-      historyKey = '';
-      draft = null;
-    }
-    closeDialog();
-    render();
-    return;
-  }
+window.addEventListener('storage', event => {
   if (event.key !== STORAGE || !event.newValue) return;
   try {
     const data = JSON.parse(event.newValue);
     if (!model.validBackup(data)) return;
+    data.profileAccess ||= state.profileAccess;
+    setDefaultProfileNames(data);
     state = data;
-    hasLocalData = true;
+    if (!canUseProfile(state.active)) tab = 'train';
     previewIndex = planIndex = null;
     historyKey = '';
     if (viewedProfile !== sharedProfile()) viewedProfile = null;
