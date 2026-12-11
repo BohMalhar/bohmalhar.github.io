@@ -1,4 +1,4 @@
-import * as model from './model.js?v=6';
+import * as model from './model.js?v=9';
 import { PERSONS, codeFromLegacyLogin, inferProfileCodes, migrateProfileAccess } from './profiles.js?v=6';
 
 const STORAGE = 'bohmalhar.v1';
@@ -18,7 +18,8 @@ const iconPaths = {
   undo: 'M4 11h11a5 5 0 0 1 0 10M4 11l5-5m-5 5 5 5', info: 'M12 11v5m0-8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   settings: 'M4 7h16M4 17h16M8 4v6m8 4v6', back: 'm14 6-6 6 6 6', up: 'm6 15 6-6 6 6',
   camera: 'M3 7h4l2-3h6l2 3h4v13H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
-  expand: 'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5'
+  expand: 'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',
+  target: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z'
 };
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + iconPaths[name] + '"/></svg>';
 const esc = (value = '') => String(value).replace(/[&<>"']/g, character =>
@@ -52,6 +53,7 @@ let toastTimeout;
 let audio;
 let installPrompt;
 const drafts = new Map();
+let handedOverBy = null;
 let registration;
 let announced = new Map();
 
@@ -61,6 +63,11 @@ const canUseProfile = index => state.profileAccess.remembered.includes(index);
 const sharedProfile = () => canUseProfile(state.active) && state.profileAccess.shared[1 - state.active]
   ? 1 - state.active : null;
 const selectedPlan = () => profile().plans[previewIndex ?? profile().next];
+
+// Add the new cycle alongside saved plans. The exercise snapshots of open sessions are untouched.
+if (state.profiles.some(person => !person.plans.some(plan => plan.program === 'abc-v1'))) {
+  save(model.addTrainingPlans);
+}
 
 function setDefaultProfileNames(data) {
   data.profiles.forEach((person, index) => {
@@ -118,17 +125,20 @@ function switchTab(next) {
   window.scrollTo(0, 0);
 }
 
+function rememberProfile(data, index) {
+  data.active = index;
+  const remembered = data.profileAccess.remembered;
+  if (!remembered.includes(index)) remembered.push(index);
+}
+
 function setProfile(index) {
   if (index !== 0 && index !== 1) return false;
   if (state.active === index && canUseProfile(index)) {
     closeDialog();
     return true;
   }
-  if (!save(data => {
-    data.active = index;
-    const remembered = data.profileAccess.remembered;
-    if (!remembered.includes(index)) remembered.push(index);
-  })) return false;
+  if (!save(data => rememberProfile(data, index))) return false;
+  handedOverBy = null;
   planIndex = previewIndex = null;
   historyKey = '';
   viewedProfile = null;
@@ -192,13 +202,17 @@ function home() {
   const total = plan.items.reduce((sum, item) => sum + item.sets, 0);
   return `<section class="hero">
       <div>${workoutTitle(plan)}
-        ${total ? `<div class="hero-meta"><span>${icon('layers')} ${plan.items.length} ${plan.items.length === 1 ? 'exercício' : 'exercícios'} · ${total} ${total === 1 ? 'série' : 'séries'}</span><span>${icon('clock')} ~${workoutEstimate(plan)} min</span></div>` : ''}
+        ${total ? `<div class="hero-meta"><span>${icon('layers')} ${plan.items.length} ${plan.items.length === 1 ? 'exercício' : 'exercícios'} · ${total} ${total === 1 ? 'série' : 'séries'}</span><span>${icon('clock')} ${plan.program === 'abc-v1' ? 'até 45' : '~' + workoutEstimate(plan)} min</span></div>` : ''}
       </div>
       <div class="button-row">
         ${plan.items.length ? action('Começar treino', 'start', { style: 'primary', iconName: 'play' }) : action('Adicionar exercício', 'open-plan', { style: 'primary', data: 'data-index="' + (previewIndex ?? profile().next) + '"' })}
         ${action('Trocar ficha', 'choose-plan', { style: 'on-dark', iconName: 'down' })}
       </div>
     </section>
+    ${plan.program === 'abc-v1' ? `<div class="plan-tools">
+      ${action('Guia de 45 min', 'guide', { iconName: 'clock', style: 'ghost' })}
+      ${action('Juntinhos', 'duo', { iconName: 'duo', style: 'secondary' })}
+    </div>` : ''}
     <div class="home-grid">
       <section class="home-list">
         <div class="section-head"><h2>Exercícios</h2>
@@ -208,8 +222,8 @@ function home() {
       </section>
       <aside class="home-aside">
         <section class="side-card duo-card"><span class="tile-icon dark">${icon('duo')}</span>
-          <h2>Treino em dupla</h2><p>Revezem no mesmo aparelho, cada um com sua ficha e seu descanso.</p>
-          ${action(state.duo ? 'Ver a dupla' : 'Treinar em dupla', 'duo', { style: 'dark' })}
+          <h2>Treinar juntos</h2><p>Escolham entre trocar de perfil manualmente e revezar a cada série no mesmo aparelho.</p>
+          ${action(state.duo ? 'Gerenciar dupla' : 'Dupla e Juntinhos', 'duo', { style: 'dark' })}
         </section>
         ${weekCard()}
       </aside>
@@ -255,6 +269,22 @@ function workoutTitle(plan) {
   return `<p class="eyebrow">Treino ${esc(plan.key)} · ${esc(profile().name)}</p><h1>${esc(plan.name)}</h1>`;
 }
 
+function trainingGuide() {
+  const su = state.profileAccess.codes[state.active] === 'su';
+  openDialog('Seu treino em 45 minutos', `<div class="install-steps">
+    <p><strong>A, B e C em dias alternados.</strong> Por exemplo, segunda, quarta e sexta. Comece com carga leve e peça ao instrutor para conferir os ajustes e a execução.</p>
+    <div class="setup-rows">
+      <div><strong>0–5 min · Aquecimento</strong><p>Caminhe ou pedale em ritmo leve.</p></div>
+      <div><strong>5–23 min · Três exercícios em comum</strong><p>Duas séries de cada. Em Juntinhos, troquem a carga e os ajustes a cada vez. O descanso é individual.</p></div>
+      <div><strong>23–35 min · Dois exercícios individuais</strong><p>${su ? 'Duas séries de cada. Priorize movimentos controlados.' : 'Até três séries de cada. Nas primeiras sessões, faça duas se preferir.'}</p></div>
+      <div><strong>35–45 min · Final</strong><p>${su ? 'Se sobrar tempo, caminhe em ritmo moderado por 5 a 10 minutos.' : 'Use o tempo restante para os ajustes e para encerrar o treino.'} Se houver fila, encurte o final, sem acelerar as repetições.</p></div>
+    </div>
+    <p>Termine cada série com margem para mais duas repetições. Ao atingir o topo da faixa em todas as séries com boa execução, experimente o menor aumento de carga disponível.</p>
+    <p>Se sentir dor, pare e peça orientação. Ao completar 45 minutos, finalize mesmo que faltem séries. O relógio começa ao iniciar a ficha.</p>
+    ${action('Entendi', 'close', { style: 'primary full' })}
+  </div>`);
+}
+
 function sessionList(session, current) {
   const rows = session.items.map((item, index) => {
     const active = item === current;
@@ -290,6 +320,19 @@ function restBar(session) {
   </div>`;
 }
 
+function setHistory(item, prior) {
+  return (prior ? `<div class="prior"><span>Último treino · série ${item.logs.length + 1}</span><strong>${number.format(prior.weight)} kg × ${prior.reps}</strong></div>` : '')
+    + (item.logs.length ? '<div class="recorded" aria-label="Séries registradas">' + item.logs.map((entry, i) => '<span>' + icon('check') + ' Série ' + (i + 1) + ' · ' + number.format(entry.weight) + ' kg × ' + entry.reps + '</span>').join('') + '</div>' : '');
+}
+
+function exerciseOptions(item) {
+  return `<div class="button-row session-options">
+      ${action('Fazer depois', 'later', { style: 'ghost' })}
+      ${item.alternative && !item.logs.length ? action('Trocar hoje', 'swap', { style: 'ghost' }) : ''}
+      ${action('Pular hoje', 'skip', { style: 'ghost' })}
+    </div>`;
+}
+
 function activeExercise(session, item) {
   const index = item.logs.length;
   const prior = model.previous(profile(), item, index);
@@ -310,28 +353,57 @@ function activeExercise(session, item) {
         <span class="set-badge">Série ${index + 1} de ${item.sets}</span>
         <h2 id="current-title" tabindex="-1">${esc(item.name)}</h2>
         <p>${esc(item.equipment || model.UNITS[item.unit])}</p>
-        <button type="button" class="text-btn" data-action="current-details">${icon('info')} Detalhes</button>
+        <button type="button" class="text-btn" data-action="current-details">${icon('info')} Detalhes<span class="extra-options"> e opções</span></button>
       </div>
     </div>
     ${item.setup ? '<p class="setup-line">' + icon('settings') + ' ' + esc(item.setup) + '</p>' : ''}
     ${restBar(session)}
-    ${prior ? `<div class="prior"><span>Último treino · série ${index + 1}</span><strong>${number.format(prior.weight)} kg × ${prior.reps}</strong></div>` : ''}
-    ${index ? '<div class="recorded" aria-label="Séries registradas">' + item.logs.map((entry, i) => '<span>' + icon('check') + ' Série ' + (i + 1) + ' · ' + number.format(entry.weight) + ' kg × ' + entry.reps + '</span>').join('') + '</div>' : ''}
+    ${setHistory(item, prior)}
     <form id="log-form" class="log-form">
-      <div class="log-fields">${numField('weight', 'Carga', model.UNITS[item.unit], draft.weight, 2, 9999)}
+      <button type="button" class="btn secondary quick-set" data-action="edit-set" aria-controls="set-fields" aria-expanded="false">${icon('edit')}<span></span></button>
+      <div class="log-fields" id="set-fields">${numField('weight', 'Carga', model.UNITS[item.unit], draft.weight, 2, 9999)}
         ${numField('reps', 'Repetições', 'Meta de ' + item.target, draft.reps, 0, 999)}</div>
       ${action('Concluir série', 'log', { style: 'primary full', iconName: 'check', type: 'submit' })}
     </form>
-    <div class="button-row session-options">
-      ${action('Fazer depois', 'later', { style: 'ghost' })}
-      ${item.alternative && !index ? action('Trocar hoje', 'swap', { style: 'ghost' }) : ''}
-      ${action('Pular hoje', 'skip', { style: 'ghost' })}
-    </div>`;
+    ${exerciseOptions(item)}`;
+}
+
+function updateQuickSet(form) {
+  const weight = parseField(form.elements.weight.value);
+  const reps = parseField(form.elements.reps.value);
+  const ready = weight >= 0 && weight <= 9999 && Number.isInteger(reps) && reps > 0 && reps <= 999;
+  const expanded = form.classList.contains('editing');
+  form.classList.toggle('needs-values', !ready);
+  const button = form.querySelector('.quick-set');
+  const item = model.current(profile().session);
+  button.setAttribute('aria-expanded', String(expanded));
+  button.querySelector('span').textContent = expanded ? 'Recolher ajustes' : ready
+    ? number.format(weight) + ' kg × ' + reps : 'Ajustar série · ' + item.target + ' rep.';
+  button.setAttribute('aria-label', expanded ? 'Recolher ajustes' : 'Ajustar série · ' + model.UNITS[item.unit] + ' · ' + item.target + ' rep.');
+}
+
+// Keep the largest controls that fit above the phone navigation, including its safe area.
+function fitSession() {
+  const form = document.querySelector('#log-form');
+  if (!form || form.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  const grid = form.closest('.session-grid');
+  const list = grid.querySelector('.sequence');
+  const modes = ['trim', 'compact', 'small', 'slim-duo', 'pairs', 'pocket'];
+  grid.classList.remove(...modes);
+  if (!matchMedia('(max-width: 760px)').matches) return;
+  updateQuickSet(form);
+  const limit = document.querySelector('#navigation').getBoundingClientRect().top - 6;
+  for (const mode of modes) {
+    if (list.getBoundingClientRect().bottom + window.scrollY <= limit) break;
+    grid.classList.add(mode);
+  }
 }
 
 function sessionView(session) {
   const item = model.current(session);
   const info = model.counts(session);
+  const auto = model.willHandOver(state);
+  const previousPerson = handedOverBy === 1 - state.active && state.together ? state.profiles[handedOverBy] : null;
   return `<div class="section-head session-head">
       <div>${workoutTitle(session)}</div>
       <div class="session-progress">
@@ -339,9 +411,11 @@ function sessionView(session) {
         <progress aria-label="Séries registradas" max="${info.total || 1}" value="${info.logged}"></progress>
         ${info.skipped ? '<span>' + info.skipped + (info.skipped === 1 ? ' pulada' : ' puladas') + '</span>' : ''}
       </div>
-      ${glyph('list', 'Ir para os exercícios', 'show-sequence')}
+      ${session.program === 'abc-v1'
+        ? `<button class="session-clock" type="button" data-action="guide" title="Tempo restante e guia do treino"><span>Restam</span><strong>${clockText(session.started + 45 * 60000)}</strong></button>`
+        : glyph('list', 'Ir para os exercícios', 'show-sequence')}
     </div>
-    ${state.duo ? duoStrip() : ''}
+    ${state.duo ? `<button type="button" class="duo-mode" data-action="duo">${icon('duo')} ${state.together ? 'Juntinhos · ' + (auto ? 'vez de ' + esc(profile().name) : 'troca manual') : 'Dupla · troca manual'} ${icon('down')}</button>` + duoStrip() : ''}
     <div class="session-grid">
       <div class="session-focus">
         <section class="panel session-card">
@@ -350,7 +424,9 @@ function sessionView(session) {
             <p>${info.logged} séries registradas${info.skipped ? ' e ' + info.skipped + ' puladas' : ''}.</p></div>`}
         </section>
         <div class="session-bottom">
-          ${session.undo ? action('Desfazer', 'undo', { style: 'ghost', iconName: 'undo' }) : ''}
+          ${previousPerson?.session?.undo?.kind === 'set'
+            ? action('Desfazer de ' + previousPerson.name, 'undo-handover', { style: 'ghost', iconName: 'undo' })
+            : session.undo ? action('Desfazer', 'undo', { style: 'ghost', iconName: 'undo' }) : ''}
           ${action(info.logged ? 'Finalizar treino' : 'Cancelar sessão', 'finish', { style: item ? 'ghost' : 'dark' })}
         </div>
       </div>
@@ -395,7 +471,7 @@ function plansView() {
   if (planIndex === null) {
     return heading + '<div class="plan-grid">' + profile().plans.map((plan, i) =>
       '<article class="panel plan-card"><span class="plan-letter">' + esc(plan.key) + '</span><h2>' + esc(plan.name)
-      + '</h2><p>' + plan.items.length + ' exercícios</p>'
+      + '</h2><p>' + plan.items.length + ' exercícios · ' + (plan.program === 'abc-v1' ? 'ABC de 45 min' : 'Ficha anterior') + '</p>'
       + action('Abrir ficha', 'open-plan', { style: 'secondary', data: 'data-index="' + i + '"' }) + '</article>').join('')
       + '</div><div class="plan-copy">' + action('Copiar fichas para o outro perfil', 'copy-plans', { iconName: 'duo' }) + '</div>';
   }
@@ -433,7 +509,42 @@ function chartSample(entries, limit = 8) {
     entries[Math.round(index * (entries.length - 1) / (limit - 1))]);
 }
 
-function weightPanel(person, readOnly) {
+const heightText = cm => cm ? (cm / 100).toFixed(2).replace('.', ',') + ' m' : '—';
+const weightText = kg => kg ? number.format(kg) + ' kg' : '—';
+
+function goalView() {
+  const person = profile();
+  const entries = person.weights || [];
+  const latest = entries.at(-1);
+  const goal = person.weightGoal;
+  const distance = latest && goal ? Math.round(Math.abs(goal - latest.kg) * 100) / 100 : null;
+  const difference = distance === null ? 'Registre o peso e defina a meta para acompanhar a diferença.'
+    : distance === 0 ? 'Você chegou à sua meta!' : weightText(distance) + ' até a meta';
+  return `<div class="goal-heading side-title">
+      <span class="tile-icon neutral">${icon('target')}</span>
+      <div><p class="eyebrow">${esc(person.name)}</p><h1>Meta de peso</h1></div>
+    </div>
+    <div class="goal-grid">
+      <section class="panel goal-card">
+        <div class="goal-values">
+          <div><span>Peso atual</span><strong>${weightText(latest?.kg)}</strong></div>
+          ${icon('chevron')}
+          <div><span>Meta</span><strong>${weightText(goal)}</strong></div>
+        </div>
+        <p>${difference}</p>
+        <div class="goal-details"><span>Altura <strong>${heightText(person.heightCm)}</strong></span>
+          ${latest ? '<span>Pesagem <strong>' + formatShort.format(new Date(latest.date + 'T12:00:00')) + '</strong></span>' : ''}</div>
+        <div class="button-row">
+          ${action('Registrar peso', 'add-weight', { style: 'primary', iconName: 'plus' })}
+          ${action('Meta e altura', 'weight-goal', { iconName: 'edit' })}
+        </div>
+      </section>
+      ${weightPanel(person, false, true)}
+    </div>
+    <button type="button" class="text-btn setup-link" data-action="setup-paste">Usar link de medidas ${icon('chevron')}</button>`;
+}
+
+function weightPanel(person, readOnly, goalTab = false) {
   const entries = person.weights || [];
   const goal = person.weightGoal;
   const latest = entries.at(-1);
@@ -445,26 +556,27 @@ function weightPanel(person, readOnly) {
   const relative = kg => (kg - min) * 100 / (max - min);
   const series = chartSample(entries);
   return `<section class="panel trend weights-card">
-    <div class="section-head"><h2>Peso corporal</h2>${readOnly ? '' : `<div class="button-row">
+    <div class="section-head"><h2>${goalTab ? 'Histórico de peso' : 'Peso corporal'}</h2>${readOnly || goalTab ? '' : `<div class="button-row">
       ${action('Registrar peso', 'add-weight', { style: 'primary', iconName: 'plus' })}
-      ${action(goal ? 'Editar meta' : 'Definir meta', 'weight-goal')}</div>`}</div>
-    <div class="metrics">
+      ${action('Meta de peso', 'navigate', { iconName: 'target', data: 'data-tab="goal"' })}</div>`}</div>
+    ${goalTab ? '' : `<div class="metrics">
       <div><span>Último peso</span><strong>${latest ? number.format(latest.kg) + ' kg' : '—'}</strong></div>
       <div><span>Desde o primeiro registro</span><strong>${entries.length > 1 ? (difference > 0 ? '+' : '') + number.format(difference) + ' kg' : '—'}</strong></div>
       <div><span>Meta</span><strong>${goal ? number.format(goal) + ' kg' : '—'}</strong></div>
-    </div>
-    ${latest ? `<div class="bar-chart weight-chart" aria-label="Evolução do peso corporal">
+    </div>`}
+    ${latest ? `${entries.length > 1 ? `<div class="bar-chart weight-chart" aria-label="Evolução do peso corporal">
       ${series.map(entry => '<div class="bar-col"><strong>' + number.format(entry.kg) + '</strong>'
         + '<span class="bar-space" aria-hidden="true"><span style="--bar:' + relative(entry.kg) + '%"></span>'
         + (goal ? '<i style="--goal-position:' + relative(goal) + '%"></i>' : '') + '</span><small>'
         + formatShort.format(new Date(entry.date + 'T12:00:00')) + '</small></div>').join('')}
       </div>
       <p class="muted chart-caption">Peso em kg${goal ? ' · linha pontilhada indica a meta' : ''}${entries.length > series.length ? ' · amostra de ' + series.length + ' registros' : ''}.</p>
-      <details class="measurements"><summary>Todos os registros de peso (${entries.length})</summary>${entries.slice().reverse().map(entry =>
+      ` : '<p class="muted chart-caption">A próxima pesagem inicia o gráfico de evolução.</p>'}
+      <details class="measurements" ${goalTab ? 'open' : ''}><summary>Todos os registros de peso (${entries.length})</summary>${entries.slice().reverse().map(entry =>
         '<div class="measure-row"><span>' + formatDay.format(new Date(entry.date + 'T12:00:00')) + '</span><strong>'
         + number.format(entry.kg) + ' kg</strong>'
         + (readOnly ? '' : glyph('edit', 'Editar registro', 'edit-weight', 'data-date="' + esc(entry.date) + '"'))
-        + '</div>').join('')}</details>` : '<p class="muted chart-caption">O gráfico aparece após o primeiro registro.</p>'}
+        + '</div>').join('')}</details>` : '<p class="muted chart-caption">Registre o primeiro peso para iniciar o histórico.</p>'}
   </section>`;
 }
 
@@ -536,7 +648,7 @@ function historyView() {
 function render() {
   document.documentElement.dataset.profile = state.active;
   document.querySelector('#navigation').innerHTML = [
-    ['train', 'Treinar', 'dumbbell'], ['plans', 'Fichas', 'list'], ['history', 'Evolução', 'chart']
+    ['train', 'Treinar', 'dumbbell'], ['plans', 'Fichas', 'list'], ['history', 'Evolução', 'chart'], ['goal', 'Meta', 'target']
   ].map(([id, label, symbol]) => '<button type="button" data-action="navigate" data-tab="' + id + '"'
     + (tab === id ? ' aria-current="page"' : '') + '>' + icon(symbol) + '<span>' + label + '</span></button>').join('');
   const profileControl = document.querySelector('#profile-control');
@@ -553,10 +665,11 @@ function render() {
       + '</div></section>';
     return;
   }
-  main.innerHTML = tab === 'plans' ? plansView() : tab === 'history' ? historyView() :
+  main.innerHTML = tab === 'plans' ? plansView() : tab === 'history' ? historyView() : tab === 'goal' ? goalView() :
     profile().session ? sessionView(profile().session) : (state.duo ? duoStrip() : '') + home();
   connectionStatus();
   refreshTimers();
+  fitSession();
 }
 
 function profilesDialog() {
@@ -566,7 +679,8 @@ function profilesDialog() {
     + avatar(person, i) + '<span>' + esc(person.name) + '</span>'
     + (state.active === i ? icon('check') : '') + '</button>'
     + (canUseProfile(i) ? glyph('edit', 'Editar ' + person.name, 'edit-profile', 'data-index="' + i + '"') : '') + '</div>').join('')
-    + '</div><div class="button-row">' + (canUseProfile(state.active) ? action('Dados e preferências', 'settings', { iconName: 'settings' }) : '')
+    + '</div><div class="button-row">' + action(state.duo ? 'Gerenciar dupla' : 'Dupla e Juntinhos', 'duo', { iconName: 'duo' })
+    + (canUseProfile(state.active) ? action('Dados e preferências', 'settings', { iconName: 'settings' }) : '')
     + (other === null ? '' : action('Consultar ' + state.profiles[other].name, 'shared-evolution', { iconName: 'duo' }))
     + (canUseProfile(state.active) ? action('Sair da minha conta', 'logout') : '') + '</div>');
 }
@@ -580,10 +694,35 @@ function sharingDialog() {
 }
 
 function duoDialog() {
-  openDialog('Treino em dupla', '<p>Escolha quem registra agora. As duas sessões e os descansos continuam separados.</p>'
-    + duoStrip() + '<div class="button-row">' + (state.duo
-      ? action('Desativar modo dupla', 'duo-off')
-      : action('Ativar modo dupla', 'duo-on', { style: 'primary' })) + '</div>');
+  const plans = model.jointPlans(state, previewIndex);
+  const running = state.profiles.some(person => person.session);
+  openDialog('Treinar juntos', `<p>Usem um celular. Cada perfil tem suas cargas, séries e pausas. Cada pessoa finaliza seu treino.</p>
+    <div class="setup-rows mode-choices">
+      <div><h3>Dupla</h3><p>Iniciem cada ficha separadamente. Toquem nas figurinhas para mudar de pessoa quando quiserem.</p>
+        ${action(state.duo && !state.together ? 'Continuar em Dupla' : 'Ativar Dupla', 'duo-on', { style: 'secondary full' })}</div>
+      <div><h3>Juntinhos</h3><p>Nas fichas ABC de 45 min, a vez muda ao concluir uma série no mesmo exercício. Nos individuais, troquem pelas figurinhas.</p>
+        ${plans ? action((running ? 'Revezar' : 'Iniciar os dois') + ' · Treino ' + plans[0].key, 'together', { style: 'primary full', iconName: 'duo' })
+        : '<p class="muted">Para revezar, é preciso ter exercícios em comum na mesma ficha ABC de 45 min. Se já iniciaram fichas diferentes, usem Dupla até terminar.</p>'}</div>
+    </div>
+    ${state.duo ? action('Voltar ao modo individual', 'duo-off', { style: 'ghost full' }) : ''}`);
+}
+
+function chooseMode(mode) {
+  if (!save(data => {
+    if (mode === 'together') {
+      if (!model.beginTogether(data, previewIndex)) throw new Error('Plans changed');
+    } else {
+      data.duo = mode === 'duo';
+      data.together = false;
+    }
+  })) return;
+  if (mode === 'together') {
+    previewIndex = null;
+    unlockAudio();
+  }
+  handedOverBy = null;
+  closeDialog();
+  switchTab('train');
 }
 
 const input = (label, name, value, extra = '') => '<label>' + label + '<input name="' + name
@@ -644,12 +783,60 @@ function weightForm(date = '') {
 }
 
 function weightGoalForm() {
-  const goal = profile().weightGoal;
-  openDialog('Meta de peso corporal', '<form class="edit-form" data-form="goal">'
-    + input('Peso desejado em kg', 'kg', goal ? String(goal).replace('.', ',') : '',
-      'inputmode="decimal" required maxlength="7" placeholder="Ex.: 70,5"')
-    + '<div class="button-row">' + action('Salvar meta', 'submit', { style: 'primary', type: 'submit' })
+  const { weightGoal: goal, heightCm } = profile();
+  openDialog('Meta e altura', '<form class="edit-form" data-form="goal">'
+    + input('Meta de peso em kg', 'kg', goal ? number.format(goal) : '',
+      'inputmode="decimal" maxlength="7" placeholder="Ex. 70,5"')
+    + input('Altura em metros', 'height', heightCm ? heightText(heightCm).split(' ')[0] : '',
+      'inputmode="decimal" maxlength="5" placeholder="Ex. 1,68"')
+    + '<div class="button-row">' + action('Salvar', 'submit', { style: 'primary', type: 'submit' })
     + (goal ? action('Remover meta', 'goal-remove') : '') + '</div></form>');
+}
+
+let pendingMeasurements;
+function previewMeasurements(value, install = false) {
+  try {
+    pendingMeasurements = model.readMeasurements(value);
+  } catch {
+    pendingMeasurements = null;
+    toast('Não foi possível ler as medidas. Confira o link e a data do aparelho.');
+    return;
+  }
+  pendingMeasurements.install = install;
+  const { date, profiles } = pendingMeasurements;
+  const single = profiles.length === 1;
+  const rows = profiles.map(entry => {
+    const index = state.profileAccess.codes.indexOf(entry.code);
+    const person = state.profiles[index];
+    return `<div class="side-title">${avatar(person, index)}<div><strong>${esc(person.name)}</strong>
+      <p>${heightText(entry.heightCm)} · ${weightText(entry.kg)} · meta de ${weightText(entry.weightGoal)}</p></div></div>`;
+  }).join('');
+  openDialog(single ? 'Seu perfil no BohMalhar' : 'Medidas dos dois perfis', `<p>Pesagem de ${formatDay.format(new Date(date + 'T12:00:00'))}</p>
+    <div class="setup-rows">${rows}</div>
+    <p class="muted">Os dados já salvos ficam como estão. Você pode editar os valores na aba Meta.</p>
+    ${install ? '<p>Para instalar no Android, abra o link original no Chrome.</p>' : ''}
+    ${action(single ? 'Salvar e entrar' : 'Salvar neste aparelho', 'setup-confirm', { style: 'primary full', iconName: 'check' })}`);
+}
+
+function openMeasurementLink() {
+  const url = new URL(location.href);
+  const install = url.searchParams.has('instalar');
+  const value = url.hash.startsWith('#medidas=') ? url.hash : '';
+  if (!install && !value) return;
+  url.searchParams.delete('instalar');
+  history.replaceState(null, '', url.pathname + url.search);
+  if (value) previewMeasurements(value, install);
+  else androidInstallDialog();
+}
+
+function androidInstallDialog() {
+  if (matchMedia('(display-mode: standalone)').matches) return;
+  openDialog('BohMalhar no Android', `<section class="install-steps">
+    ${action('Instalar BohMalhar', 'install', { style: 'primary full', data: installPrompt ? '' : 'hidden' })}
+    <p>No Chrome, toque em <strong>⋮</strong>, depois em <strong>Instalar e criar atalho</strong> e em <strong>Instalar</strong>.</p>
+    <p>Se o app já estiver instalado, feche a versão antiga e abra o BohMalhar novamente. Mantenha os dados do navegador para preservar os treinos.</p>
+    ${action('Continuar no app', 'close', { style: 'secondary full' })}
+  </section>`);
 }
 
 function settingsDialog() {
@@ -695,14 +882,17 @@ function historyDetail(index) {
       + (item.notes ? '<p>' + esc(item.notes) + '</p>' : '') + '</section>').join('') + '</div>');
 }
 
-function actionSession(change, { reset = true, message = '' } = {}) {
+function actionSession(change, { reset = true, message = '', log = false } = {}) {
   const id = profile().session?.id;
+  const previous = state.active;
   const item = model.current(profile().session);
   if (!id || !save((data, person) => {
     if (person.session?.id !== id || model.current(person.session)?.runId !== item?.runId
       || model.current(person.session)?.logs.length !== item?.logs.length) throw new Error('Session changed');
     change(person.session, person, data);
+    if (!person.session) data.together = false;
   })) return false;
+  if (reset) handedOverBy = log && previous !== state.active ? previous : null;
   if (reset && item) drafts.delete(item.runId);
   if (!profile().session) drafts.clear();
   closeDialog();
@@ -710,7 +900,8 @@ function actionSession(change, { reset = true, message = '' } = {}) {
   if (profile().session && (reset || model.current(profile().session)?.runId !== item?.runId)) {
     const card = document.querySelector('.session-card');
     document.querySelector('#current-title').focus({ preventScroll: true });
-    if (card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
+    if (previous !== state.active || (log && matchMedia('(max-width: 760px)').matches)) window.scrollTo(0, 0);
+    else if (card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
   }
   if (message) toast(message);
   return true;
@@ -749,6 +940,7 @@ const handlers = {
   logout: () => {
     if (!save(data => {
       data.profileAccess.remembered = data.profileAccess.remembered.filter(index => index !== data.active);
+      data.together = data.duo = false;
     })) return;
     previewIndex = planIndex = null;
     drafts.clear();
@@ -778,10 +970,12 @@ const handlers = {
   settings: settingsDialog,
   close: closeDialog,
   duo: duoDialog,
-  'duo-on': () => { if (save(data => { data.duo = true; })) { closeDialog(); render(); } },
-  'duo-off': () => { if (save(data => { data.duo = false; })) { closeDialog(); render(); } },
+  guide: trainingGuide,
+  together: () => chooseMode('together'),
+  'duo-on': () => chooseMode('duo'),
+  'duo-off': () => chooseMode('solo'),
   'choose-plan': () => openDialog('Escolher ficha', '<div class="choice-list">' + profile().plans.map((plan, i) =>
-    action('Treino ' + plan.key + ' · ' + plan.name, 'choose-plan-index', { data: 'data-index="' + i + '"' })).join('') + '</div>'),
+    action((plan.program === 'abc-v1' ? 'Treino ' : 'Anterior ') + plan.key + ' · ' + plan.name, 'choose-plan-index', { data: 'data-index="' + i + '"' })).join('') + '</div>'),
   'choose-plan-index': (_, index) => { previewIndex = index; closeDialog(); render(); },
   start: () => {
     const id = selectedPlan().id;
@@ -851,7 +1045,15 @@ const handlers = {
   },
   'current-details': () => {
     const item = model.current(profile().session);
-    openDialog(item.name, settingText(item));
+    const more = document.querySelector('.session-grid.trim')
+      ? exerciseOptions(item) + setHistory(item, model.previous(profile(), item, item.logs.length)) : '';
+    openDialog(item.name, more + settingText(item));
+  },
+  'edit-set': button => {
+    const form = button.form;
+    form.classList.toggle('editing');
+    updateQuickSet(form);
+    if (form.classList.contains('editing') && !form.elements.weight.value) form.elements.weight.focus();
   },
   later: () => { actionSession(session => model.later(session), { message: 'Exercício movido para o fim.' }); },
   skip: () => { actionSession(session => model.later(session, true), { message: 'Exercício pulado.' }); },
@@ -868,6 +1070,18 @@ const handlers = {
   },
   step,
   undo: () => { actionSession(session => model.undo(session), { message: 'Última ação desfeita.' }); },
+  'undo-handover': () => {
+    const previous = handedOverBy;
+    if (previous !== 1 - state.active) return;
+    const last = state.profiles[previous].session;
+    actionSession((_, person, data) => {
+      const partner = data.profiles[previous].session;
+      if (!data.together || partner?.id !== last?.id || partner?.undo?.kind !== 'set'
+        || partner.undo.at !== last.undo.at) throw new Error('Session changed');
+      model.undo(partner);
+      data.active = previous;
+    }, { message: 'Série desfeita.' });
+  },
   extend: () => { actionSession(session => { session.until = Math.max(Date.now(), session.until) + 15000; }, { reset: false }); },
   'stop-rest': () => { actionSession(session => { session.until = 0; }, { reset: false }); },
   finish: considerFinish,
@@ -889,6 +1103,24 @@ const handlers = {
   'add-weight': () => weightForm(),
   'edit-weight': button => weightForm(button.dataset.date),
   'weight-goal': weightGoalForm,
+  'setup-paste': () => openDialog('Usar link de medidas', '<form class="edit-form" data-form="setup">'
+    + input('Cole aqui o link de medidas', 'link', '', 'required autocomplete="off" autocapitalize="off" maxlength="300"')
+    + action('Conferir medidas', 'submit', { type: 'submit', style: 'primary' }) + '</form>'),
+  'setup-confirm': () => {
+    if (!pendingMeasurements) return;
+    const { install, profiles } = pendingMeasurements;
+    if (!save(data => {
+      model.applyMeasurements(data, pendingMeasurements);
+      if (profiles.length === 1) rememberProfile(data, data.profileAccess.codes.indexOf(profiles[0].code));
+    })) return;
+    pendingMeasurements = null;
+    drafts.clear();
+    planIndex = previewIndex = null;
+    closeDialog();
+    switchTab(install || !canUseProfile(state.active) ? 'train' : 'goal');
+    if (install) androidInstallDialog();
+    else toast('Medidas salvas neste aparelho. Confira a aba Meta.');
+  },
   'weight-delete': button => openDialog('Excluir este registro de peso?', action('Excluir registro', 'weight-delete-confirm',
     { style: 'danger', data: 'data-date="' + esc(button.dataset.date) + '"' })),
   'weight-delete-confirm': button => {
@@ -906,9 +1138,17 @@ const handlers = {
   export: exportBackup,
   import: () => document.getElementById('backup-file').click(),
   install: async () => {
-    if (installPrompt) await installPrompt.prompt();
+    const prompt = installPrompt;
+    if (!prompt) return;
     installPrompt = null;
-    if (dialog.open) settingsDialog();
+    try {
+      await prompt.prompt();
+      const choice = await prompt.userChoice;
+      if (choice.outcome === 'accepted') closeDialog();
+      else if (dialog.open) dialog.querySelector('[data-action="install"]')?.remove();
+    } catch {
+      toast('Use a opção de instalar no menu do navegador.');
+    }
   }
 };
 
@@ -944,6 +1184,8 @@ handlers['restore-confirm'] = () => {
     if (data.active !== index || !data.profileAccess.remembered.includes(index)) throw new Error('Profile changed');
     data.profiles[index] = imported;
     setDefaultProfileNames(data);
+    data.together = false;
+    model.addTrainingPlans(data);
   })) return;
   pendingBackup = null;
   planIndex = previewIndex = null;
@@ -958,7 +1200,7 @@ handlers['restore-confirm'] = () => {
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || button.type === 'submit' || button.disabled) return;
-  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'close'].includes(button.dataset.action)) return;
+  if (!canUseProfile(state.active) && !['profiles', 'profile-switch', 'close', 'setup-confirm', 'install'].includes(button.dataset.action)) return;
   handlers[button.dataset.action]?.(button, Number(button.dataset.index));
 });
 document.querySelector('#brand').addEventListener('click', () => switchTab('train'));
@@ -1015,19 +1257,37 @@ document.addEventListener('submit', async event => {
   const data = new FormData(form);
   if (!canUseProfile(state.active)) return;
   const field = name => String(data.get(name) ?? '').trim();
+  if (kind === 'setup') {
+    previewMeasurements(field('link'));
+    return;
+  }
   if (kind === 'weight' || kind === 'goal') {
-    const kg = parseField(field('kg'));
+    const kg = kind === 'goal' && !field('kg') ? null : parseField(field('kg'));
+    const height = field('height') ? parseField(field('height')) : null;
+    const heightCm = height === null ? null : height >= 50 ? height : Math.round(height * 100);
     const date = field('date');
-    if (!(kg >= 1 && kg <= 650)) {
+    if (kg !== null && !(kg >= 1 && kg <= 650)) {
       toast('Informe um peso de 1 a 650 kg.');
+      return;
+    }
+    if (kind === 'goal' && heightCm !== null && !(Number.isInteger(heightCm) && heightCm >= 50 && heightCm <= 280)) {
+      toast('Confira a altura em metros, por exemplo 1,68.');
       return;
     }
     if (kind === 'weight' && (!model.validWeightDate(date) || date > model.dateInputValue())) {
       toast('Informe uma data válida até hoje.');
       return;
     }
+    if (kind === 'weight' && date !== form.dataset.date && profile().weights?.some(entry => entry.date === date)) {
+      weightForm(date);
+      toast('Já existe uma pesagem nesse dia. Edite o valor registrado para substituí-lo.');
+      return;
+    }
     if (save((_, person) => {
-      if (kind === 'goal') person.weightGoal = kg;
+      if (kind === 'goal') {
+        person.weightGoal = kg;
+        person.heightCm = heightCm;
+      }
       else {
         if (form.dataset.date && form.dataset.date !== date) {
           person.weights = person.weights.filter(entry => entry.date !== form.dataset.date);
@@ -1037,7 +1297,7 @@ document.addEventListener('submit', async event => {
     })) {
       closeDialog();
       render();
-      toast(kind === 'goal' ? 'Meta salva.' : 'Peso registrado.');
+      toast(kind === 'goal' ? 'Meta e altura salvas.' : 'Peso registrado.');
     }
     return;
   }
@@ -1052,7 +1312,7 @@ document.addEventListener('submit', async event => {
       }
     }
     unlockAudio();
-    actionSession(session => model.logSet(session, weight, reps));
+    actionSession((session, person, data) => model.recordSet(data, weight, reps), { log: true });
     return;
   }
   if (kind === 'swap') {
@@ -1162,11 +1422,26 @@ function refreshTimers() {
     element.classList.toggle('running', end > now);
   });
   const session = profile().session;
+  const budget = document.querySelector('.session-clock');
+  if (budget && session) {
+    const end = session.started + 45 * 60000;
+    const value = clockText(end);
+    const display = budget.querySelector('strong');
+    if (display.textContent !== value) display.textContent = value;
+    if (now >= end && budget.dataset.action !== 'finish') {
+      budget.querySelector('span').textContent = 'Finalizar';
+      budget.dataset.action = 'finish';
+      budget.title = '45 minutos de treino';
+    }
+  }
   const caption = document.querySelector('#rest-caption');
   if (caption && session) {
     const text = restCaption(session);
-    if (caption.textContent !== text) caption.textContent = text;
-    document.querySelector('#timer-actions').hidden = session.until <= now;
+    if (caption.textContent !== text) {
+      caption.textContent = text;
+      document.querySelector('#timer-actions').hidden = session.until <= now;
+      fitSession();
+    }
   }
 }
 
@@ -1176,6 +1451,8 @@ function connectionStatus() {
 }
 window.addEventListener('online', connectionStatus);
 window.addEventListener('offline', connectionStatus);
+window.addEventListener('resize', fitSession);
+document.fonts?.ready.then(fitSession);
 document.addEventListener('visibilitychange', refreshTimers);
 window.addEventListener('storage', event => {
   if (event.key !== STORAGE || !event.newValue) return;
@@ -1185,6 +1462,7 @@ window.addEventListener('storage', event => {
     data.profileAccess ||= state.profileAccess;
     setDefaultProfileNames(data);
     state = data;
+    handedOverBy = null;
     if (!canUseProfile(state.active)) tab = 'train';
     previewIndex = planIndex = null;
     historyKey = '';
@@ -1197,6 +1475,13 @@ window.addEventListener('storage', event => {
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
+  const button = dialog.querySelector('.install-steps [data-action="install"]');
+  if (button) button.hidden = false;
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  if (dialog.querySelector('.install-steps')) closeDialog();
+  toast('BohMalhar instalado.');
 });
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(result => {
@@ -1205,6 +1490,8 @@ if ('serviceWorker' in navigator) {
   }).catch(() => {});
 }
 render();
+openMeasurementLink();
+window.addEventListener('hashchange', openMeasurementLink);
 setInterval(refreshTimers, 400);
 
 

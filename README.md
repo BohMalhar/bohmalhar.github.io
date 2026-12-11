@@ -1,8 +1,14 @@
 # BohMalhar
 
-App de musculação em português para dois perfis. Abra [BohMalhar](https://bohmalhar.github.io/), personalize os perfis no topo e ajuste as fichas A/B/C na aba **Fichas**. As fichas iniciais são exemplos editáveis. **Treinar em dupla** permite alternar o registro no mesmo aparelho, com sessões e relógios individuais.
+App de musculação em português para dois perfis. Abra [BohMalhar](https://bohmalhar.github.io/), personalize os perfis no topo e ajuste as fichas A/B/C na aba **Fichas**. O programa inicial foi planejado para três dias alternados, com até 45 minutos por sessão. Toque em **Guia de 45 min** para conferir aquecimento, exercícios e pausas. O relógio começa ao iniciar a ficha. Ao chegar a zero, oferece a opção de finalizar. As fichas antigas continuam disponíveis em **Trocar ficha**.
 
 Em **Treinar**, confira a sequência antes de começar. Durante o treino, toque na foto para ampliar o equipamento e ver os ajustes. A lista mostra quantas séries você fez de cada exercício. Se o aparelho estiver ocupado, toque em outro exercício pendente para mudar a ordem de execução. Ao voltar pela lista, a carga e as repetições digitadas continuam nos campos enquanto você estiver no mesmo perfil e com o app aberto. Toque em **Concluir série** para salvar.
+
+No celular, a tela se adapta ao espaço disponível durante o descanso. Se os controles estiverem recolhidos, toque no lápis para ajustar a série ou em **Detalhes e opções** para consultar as séries anteriores e trocar ou pular o exercício.
+
+Para usar um celular em conjunto, toque na sua figurinha e escolha **Dupla e Juntinhos**. Em **Dupla**, cada pessoa seleciona seu perfil e inicia sua ficha. Troquem de perfil nas figurinhas durante o descanso. Em **Juntinhos**, escolham a mesma letra do programa de 45 minutos e iniciem as duas sessões juntas. O app passa a vez automaticamente nos exercícios em comum. Nos dois finais individuais, usem as figurinhas. Cada pessoa tem cargas e descansos independentes e finaliza a própria sessão. Para mudar de modo, use **Gerenciar dupla** no menu do perfil.
+
+Em **Meta**, registre o peso e ajuste a meta e a altura. Um link de medidas preenche os campos vazios e registra a pesagem na data indicada, preservando os valores existentes. O link contém os dados de quem aparece nele. Compartilhe apenas com a pessoa interessada. Se o aplicativo instalado usar um armazenamento separado, use **Meta → Usar link de medidas** para colar o link original.
 
 Cada exercício da ficha inicial tem uma imagem ilustrativa do tipo de equipamento. Em **Fichas**, abra a ficha e toque no exercício para escolher outra referência ou anexar sua própria foto do aparelho. A aba **Evolução** acompanha peso corporal, meta em kg, frequência, calendário e cargas por exercício.
 

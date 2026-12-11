@@ -1,4 +1,5 @@
 import { validProfileAccess } from './profiles.js?v=6';
+import { makeRoutines } from './routines.js?v=9';
 
 const uid = () => globalThis.crypto?.randomUUID?.()
   || Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -42,38 +43,22 @@ const workout = (key, name, exercises) => ({
   }))
 });
 
-function starter() {
-  return [
-    workout('A', 'Peito e tríceps', [
-      ['Supino reto', 'Barra', 'bar', '8–12', 'Supino na máquina'],
-      ['Supino inclinado', 'Halteres', 'dumbbell', '10–12', 'Supino inclinado na máquina'],
-      ['Crucifixo', 'Máquina peck deck', 'machine', '12–15', 'Crucifixo na polia'],
-      ['Tríceps na polia', 'Polia com corda', 'machine', '10–12', 'Tríceps com halter'],
-      ['Elevação lateral', 'Halteres', 'dumbbell', '12–15', 'Elevação lateral na polia']
-    ]),
-    workout('B', 'Costas e bíceps', [
-      ['Puxada alta', 'Polia alta', 'machine', '8–12', 'Puxada neutra'],
-      ['Remada baixa', 'Polia baixa', 'machine', '10–12', 'Remada na máquina'],
-      ['Remada unilateral', 'Halter', 'dumbbell', '10–12', 'Remada unilateral na polia'],
-      ['Rosca direta', 'Barra', 'bar', '10–12', 'Rosca alternada'],
-      ['Rosca martelo', 'Halteres', 'dumbbell', '12–15', 'Rosca martelo na polia']
-    ]),
-    workout('C', 'Pernas e glúteos', [
-      ['Leg press', 'Máquina', 'machine', '8–12', 'Agachamento no smith'],
-      ['Cadeira extensora', 'Máquina', 'machine', '10–12', 'Extensão unilateral'],
-      ['Mesa flexora', 'Máquina', 'machine', '10–12', 'Cadeira flexora'],
-      ['Elevação pélvica', 'Barra', 'bar', '10–12', 'Elevação pélvica na máquina'],
-      ['Panturrilha em pé', 'Máquina', 'machine', '12–15', 'Panturrilha no leg press']
-    ])
-  ];
+export function addTrainingPlans(data) {
+  data.profiles.forEach((person, index) => {
+    if (person.plans.some(plan => plan.program === 'abc-v1')) return;
+    const plans = makeRoutines(data.profileAccess.codes[index], workout);
+    const next = plans.findIndex(plan => plan.key === person.plans[person.next]?.key);
+    person.plans.unshift(...plans);
+    person.next = Math.max(0, next);
+  });
 }
 
 export function initialState() {
   return {
     version: 1, active: 0, duo: false, alerts: { sound: false, vibrate: true, notification: false },
     profiles: [0, 1].map(index => ({
-      name: 'Perfil ' + (index + 1), photo: '', plans: starter(), next: 0, session: null, history: [],
-      weights: [], weightGoal: null
+      name: 'Perfil ' + (index + 1), photo: '', plans: makeRoutines(index ? 'gui' : 'su', workout), next: 0, session: null, history: [],
+      weights: [], weightGoal: null, heightCm: null
     }))
   };
 }
@@ -108,7 +93,52 @@ export function start(profile, plan) {
   if (profile.session || !plan.items.length) return;
   const items = plan.items.map(item => ({ ...item, runId: uid(), logs: [], skipped: false }));
   profile.session = { id: uid(), planId: plan.id, key: plan.key, name: plan.name,
-    started: Date.now(), until: 0, current: items[0].runId, items, undo: null };
+    started: Date.now(), until: 0, current: items[0].runId, items, undo: null, program: plan.program };
+}
+
+export function jointPlans(data, preview) {
+  const own = data.profiles[data.active];
+  const other = data.profiles[1 - data.active];
+  const reference = own.session || other.session || own.plans[preview ?? own.next];
+  if (reference.program !== 'abc-v1') return null;
+  const plans = data.profiles.map(person => person.session ||
+    person.plans.find(plan => plan.program === reference.program && plan.key === reference.key));
+  if (plans.some(plan => !plan || plan.program !== reference.program || plan.key !== reference.key)) return null;
+  const pending = plan => plan.items.filter(item => !item.logs || isPending(item));
+  if (!pending(plans[0]).some(item => pending(plans[1]).some(pair => exerciseKey(item) === exerciseKey(pair)))) return null;
+  return plans;
+}
+
+export function beginTogether(data, preview) {
+  const plans = jointPlans(data, preview);
+  if (!plans) return false;
+  data.profiles.forEach((person, i) => {
+    if (!person.session) start(person, plans[i]);
+  });
+  data.duo = data.together = true;
+  data.profileAccess.remembered = [0, 1];
+  return true;
+}
+
+export function willHandOver(data) {
+  if (!data.duo || !data.together || !data.profileAccess.remembered.includes(1 - data.active)) return false;
+  const session = data.profiles[data.active].session;
+  const item = current(session);
+  const partner = current(data.profiles[1 - data.active].session);
+  if (!item || !partner) return false;
+  if (exerciseKey(item) === exerciseKey(partner)) return true;
+  // The partner may have finished this station and be waiting at the next one.
+  if (item.logs.length + 1 !== item.sets) return false;
+  const next = session.items.find(entry => entry !== item && isPending(entry));
+  return Boolean(next && exerciseKey(next) === exerciseKey(partner));
+}
+
+export function recordSet(data, weight, reps) {
+  const session = data.profiles[data.active].session;
+  const paired = willHandOver(data);
+  logSet(session, weight, reps);
+  // Hand over only at a shared station. Never change the partner's exercise or timer.
+  if (paired) data.active = 1 - data.active;
 }
 
 export function later(session, skip = false) {
@@ -165,7 +195,13 @@ export function finish(profile) {
   const recordedItems = items.map(item => ({ ...item, photo: '' }));
   profile.history.unshift({ id, key, name, started, finished: Date.now(), items: recordedItems });
   const index = profile.plans.findIndex(plan => plan.id === session.planId);
-  if (index >= 0) profile.next = (index + 1) % profile.plans.length;
+  if (index >= 0) {
+    const program = profile.plans[index].program;
+    const group = profile.plans.filter(plan => plan.program === program);
+    const nextPlan = group[(group.indexOf(profile.plans[index]) + 1) % group.length];
+    const newCycle = !program && profile.plans.find(plan => plan.program === 'abc-v1' && plan.key === nextPlan.key);
+    profile.next = profile.plans.indexOf(newCycle || nextPlan);
+  }
   profile.session = null;
   return true;
 }
@@ -212,6 +248,31 @@ export function addWeighIn(profile, date, kg) {
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// A setup link carries measurements only. Backups, workouts and account settings stay separate.
+export function readMeasurements(value, today = dateInputValue()) {
+  const token = value.trim().split('#medidas=').at(-1);
+  if (!/^[A-Za-z0-9_-]{10,160}$/.test(token)) throw new Error('Invalid measurements');
+  const [date, ...lines] = atob(token.replace(/-/g, '+').replace(/_/g, '/')).split(';');
+  if (!validWeightDate(date) || date > today || lines.length < 1 || lines.length > 2) throw new Error('Invalid date or count');
+  const profiles = lines.map(line => {
+    if (!/^(gui|su),\d{2,3},\d{1,3}(?:\.\d{1,2})?,\d{1,3}(?:\.\d{1,2})?$/.test(line)) throw new Error('Invalid record');
+    const [code, height, weight, goal] = line.split(',');
+    if (!int(+height, 50, 280) || !num(+weight, 1, 650) || !num(+goal, 1, 650)) throw new Error('Invalid measurement');
+    return { code, heightCm: +height, kg: +weight, weightGoal: +goal };
+  });
+  if (!unique(profiles, 'code')) throw new Error('Repeated profile');
+  return { date, profiles };
+}
+
+export function applyMeasurements(state, { date, profiles }) {
+  for (const entry of profiles) {
+    const person = state.profiles[state.profileAccess.codes.indexOf(entry.code)];
+    person.heightCm ??= entry.heightCm;
+    person.weightGoal ??= entry.weightGoal;
+    if (!person.weights?.some(weight => weight.date === date)) addWeighIn(person, date, entry.kg);
+  }
+}
+
 const str = value => typeof value === 'string';
 const bool = value => typeof value === 'boolean';
 const num = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
@@ -244,6 +305,7 @@ const validUndo = session => {
 
 export function validBackup(data) {
   return data?.version === 1 && [0, 1].includes(data.active) && bool(data.duo)
+    && (data.together === undefined || bool(data.together))
     && (data.profileAccess === undefined || validProfileAccess(data.profileAccess))
     && data.alerts && ['sound', 'vibrate', 'notification'].every(key => bool(data.alerts[key]))
     && Array.isArray(data.profiles) && data.profiles.length === 2 && data.profiles.every(profile =>
@@ -255,6 +317,7 @@ export function validBackup(data) {
       && (profile.weights === undefined || (list(profile.weights, entry => entry && validWeightDate(entry.date)
         && num(entry.kg, 1, 650)) && unique(profile.weights, 'date')))
       && (profile.weightGoal == null || num(profile.weightGoal, 1, 650))
+      && (profile.heightCm == null || int(profile.heightCm, 50, 280))
       && (profile.session === null || (validRecord(profile.session) && str(profile.session.planId)
         && str(profile.session.current) && validTime(profile.session.until) && validUndo(profile.session)))
     );
