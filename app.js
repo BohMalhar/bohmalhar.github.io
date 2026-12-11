@@ -17,7 +17,8 @@ const iconPaths = {
   plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', edit: 'm14 6 4 4M4 20l4-.8L20 7l-4-4L4 15z',
   undo: 'M4 11h11a5 5 0 0 1 0 10M4 11l5-5m-5 5 5 5', info: 'M12 11v5m0-8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   settings: 'M4 7h16M4 17h16M8 4v6m8 4v6', back: 'm14 6-6 6 6 6', up: 'm6 15 6-6 6 6',
-  camera: 'M3 7h4l2-3h6l2 3h4v13H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3zM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  expand: 'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5'
 };
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + iconPaths[name] + '"/></svg>';
 const esc = (value = '') => String(value).replace(/[&<>"']/g, character =>
@@ -50,11 +51,12 @@ let calendarDate = new Date();
 let toastTimeout;
 let audio;
 let installPrompt;
-let draft;
+const drafts = new Map();
 let registration;
 let announced = new Map();
 
 const profile = () => state.profiles[state.active];
+const currentDraft = () => drafts.get(model.current(profile().session)?.runId);
 const canUseProfile = index => state.profileAccess.remembered.includes(index);
 const sharedProfile = () => canUseProfile(state.active) && state.profileAccess.shared[1 - state.active]
   ? 1 - state.active : null;
@@ -130,9 +132,10 @@ function setProfile(index) {
   planIndex = previewIndex = null;
   historyKey = '';
   viewedProfile = null;
-  draft = null;
+  drafts.clear();
   closeDialog();
   render();
+  if (tab === 'train') window.scrollTo(0, 0);
   return true;
 }
 
@@ -186,22 +189,20 @@ function weekCard() {
 
 function home() {
   const plan = selectedPlan();
-  const date = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
-  return `<div class="intro"><div><p class="eyebrow date">${esc(date)}</p><h1>Bora treinar<span>.</span></h1></div></div>
-    <section class="hero">
-      <div class="hero-content"><div class="hero-label">PRÓXIMO TREINO</div>
-        <h2><span>Treino ${esc(plan.key)}</span><br>${esc(plan.name)}</h2>
-        <div class="hero-meta"><span>${icon('layers')} ${plan.items.length} exercícios</span><span>${icon('clock')} ~${workoutEstimate(plan)} min</span></div>
-        <div class="button-row">
-          ${plan.items.length ? action('Começar treino', 'start', { style: 'primary', iconName: 'play' }) : action('Adicionar exercícios', 'open-plan', { style: 'primary', data: 'data-index="' + (previewIndex ?? profile().next) + '"' })}
-          ${action('Trocar ficha', 'choose-plan', { style: 'on-dark', iconName: 'down' })}
-        </div>
+  const total = plan.items.reduce((sum, item) => sum + item.sets, 0);
+  return `<section class="hero">
+      <div>${workoutTitle(plan)}
+        ${total ? `<div class="hero-meta"><span>${icon('layers')} ${plan.items.length} ${plan.items.length === 1 ? 'exercício' : 'exercícios'} · ${total} ${total === 1 ? 'série' : 'séries'}</span><span>${icon('clock')} ~${workoutEstimate(plan)} min</span></div>` : ''}
+      </div>
+      <div class="button-row">
+        ${plan.items.length ? action('Começar treino', 'start', { style: 'primary', iconName: 'play' }) : action('Adicionar exercício', 'open-plan', { style: 'primary', data: 'data-index="' + (previewIndex ?? profile().next) + '"' })}
+        ${action('Trocar ficha', 'choose-plan', { style: 'on-dark', iconName: 'down' })}
       </div>
     </section>
     <div class="home-grid">
       <section class="home-list">
-        <div class="section-head"><h2>Exercícios da ficha</h2>
-          <button type="button" class="text-btn" data-action="open-plan" data-index="${previewIndex ?? profile().next}">Ver ficha ${icon('chevron')}</button>
+        <div class="section-head"><h2>Exercícios</h2>
+          <button type="button" class="text-btn" data-action="open-plan" data-index="${previewIndex ?? profile().next}">${icon('edit')} Editar ficha</button>
         </div>
         <div class="exercise-list">${plan.items.map((item, index) => row(item, index, 'preview-item', 'data-index="' + index + '"')).join('') || '<p class="blank">Adicione exercícios à ficha para começar.</p>'}</div>
       </section>
@@ -250,48 +251,110 @@ function safeURL(value) {
   } catch { return ''; }
 }
 
+function workoutTitle(plan) {
+  return `<p class="eyebrow">Treino ${esc(plan.key)} · ${esc(profile().name)}</p><h1>${esc(plan.name)}</h1>`;
+}
+
+function sessionList(session, current) {
+  const rows = session.items.map((item, index) => {
+    const active = item === current;
+    const pending = model.isPending(item);
+    const picture = equipmentImage(item);
+    const status = active ? 'Agora' : item.skipped ? 'Pulado' : pending ? '' : 'Concluído';
+    const marker = active ? icon('play') : item.skipped ? icon('minus') : pending ? index + 1 : icon('check');
+    const count = item.logs.length + '/' + item.sets;
+    return `<li><button type="button" class="sequence-row${pending ? '' : ' finished'}"
+        data-action="${pending && !active ? 'jump' : 'session-details'}" data-index="${index}"
+        ${active ? 'aria-current="step"' : ''}>
+      <span class="sequence-marker" aria-hidden="true">${marker}</span>
+      <span class="row-gear">${picture || icon('dumbbell')}</span>
+      <span class="row-name"><strong>${esc(item.name)}</strong>
+        <small>${esc(item.equipment || model.UNITS[item.unit])} · ${esc(item.target)} rep.</small></span>
+      <span class="sequence-count">${status ? `<span class="${item.skipped ? '' : 'visually-hidden'}">${status} </span>` : ''}${count}</span>
+      ${icon(pending && !active ? 'chevron' : 'info')}
+    </button></li>`;
+  }).join('');
+  return `<section class="panel sequence" aria-labelledby="sequence-title">
+    <div class="section-head"><h2 id="sequence-title" tabindex="-1">Exercícios</h2><span>Séries</span></div>
+    <ol>${rows}</ol></section>`;
+}
+
+function restBar(session) {
+  if (!session.until) return '';
+  return `<div class="rest-bar">
+    <div><span id="rest-caption" role="status">${restCaption(session)}</span>
+      <strong class="timer" data-timer="${state.active}">${clockText(session.until)}</strong></div>
+    <div id="timer-actions" class="button-row" ${session.until > Date.now() ? '' : 'hidden'}>
+      ${action('+15 s', 'extend')} ${action('Encerrar', 'stop-rest')}
+    </div>
+  </div>`;
+}
+
+function activeExercise(session, item) {
+  const index = item.logs.length;
+  const prior = model.previous(profile(), item, index);
+  const recent = item.logs.at(-1);
+  let draft = drafts.get(item.runId);
+  if (!draft || draft.series !== index || draft.key !== model.exerciseKey(item)) {
+    draft = { series: index, key: model.exerciseKey(item),
+      weight: recent?.weight ?? prior?.weight ?? (item.unit === 'body' ? 0 : ''),
+      reps: recent?.reps ?? prior?.reps ?? (Number(item.target.match(/\d+/)?.[0]) || '') };
+    drafts.set(item.runId, draft);
+  }
+  const picture = equipmentImage(item, true);
+  return `<div class="session-exercise">
+      <button class="exercise-thumb" type="button" data-action="current-details" aria-label="Ver equipamento e detalhes de ${esc(item.name)}">
+        ${picture || icon('dumbbell')}<span>${icon(picture ? 'expand' : 'info')}</span>
+      </button>
+      <div>
+        <span class="set-badge">Série ${index + 1} de ${item.sets}</span>
+        <h2 id="current-title" tabindex="-1">${esc(item.name)}</h2>
+        <p>${esc(item.equipment || model.UNITS[item.unit])}</p>
+        <button type="button" class="text-btn" data-action="current-details">${icon('info')} Detalhes</button>
+      </div>
+    </div>
+    ${item.setup ? '<p class="setup-line">' + icon('settings') + ' ' + esc(item.setup) + '</p>' : ''}
+    ${restBar(session)}
+    ${prior ? `<div class="prior"><span>Último treino · série ${index + 1}</span><strong>${number.format(prior.weight)} kg × ${prior.reps}</strong></div>` : ''}
+    ${index ? '<div class="recorded" aria-label="Séries registradas">' + item.logs.map((entry, i) => '<span>' + icon('check') + ' Série ' + (i + 1) + ' · ' + number.format(entry.weight) + ' kg × ' + entry.reps + '</span>').join('') + '</div>' : ''}
+    <form id="log-form" class="log-form">
+      <div class="log-fields">${numField('weight', 'Carga', model.UNITS[item.unit], draft.weight, 2, 9999)}
+        ${numField('reps', 'Repetições', 'Meta de ' + item.target, draft.reps, 0, 999)}</div>
+      ${action('Concluir série', 'log', { style: 'primary full', iconName: 'check', type: 'submit' })}
+    </form>
+    <div class="button-row session-options">
+      ${action('Fazer depois', 'later', { style: 'ghost' })}
+      ${item.alternative && !index ? action('Trocar hoje', 'swap', { style: 'ghost' }) : ''}
+      ${action('Pular hoje', 'skip', { style: 'ghost' })}
+    </div>`;
+}
+
 function sessionView(session) {
   const item = model.current(session);
   const info = model.counts(session);
-  const index = item?.logs.length;
-  const prior = item && model.previous(profile(), item, index);
-  const recent = item?.logs.at(-1);
-  if (item && draft?.id !== item.runId) {
-    draft = { id: item.runId, weight: recent?.weight ?? prior?.weight ?? (item.unit === 'body' ? 0 : ''),
-      reps: recent?.reps ?? prior?.reps ?? (Number(item.target.match(/\d+/)?.[0]) || '') };
-  }
-  return `<div class="section-head session-head"><div><p class="eyebrow">Treino ${esc(session.key)} · ${esc(profile().name)}</p><h1>${esc(session.name)}</h1></div>
-    ${action('Ver lista', 'queue', { iconName: 'list' })}</div>
+  return `<div class="section-head session-head">
+      <div>${workoutTitle(session)}</div>
+      <div class="session-progress">
+        <strong>${info.logged} de ${info.total} ${info.total === 1 ? 'série' : 'séries'}</strong>
+        <progress aria-label="Séries registradas" max="${info.total || 1}" value="${info.logged}"></progress>
+        ${info.skipped ? '<span>' + info.skipped + (info.skipped === 1 ? ' pulada' : ' puladas') + '</span>' : ''}
+      </div>
+      ${glyph('list', 'Ir para os exercícios', 'show-sequence')}
+    </div>
     ${state.duo ? duoStrip() : ''}
-    <div class="session-progress"><div><strong>${info.logged} de ${info.total} séries</strong><span>${info.skipped ? info.skipped + ' puladas' : 'Progresso'}</span></div>
-    <progress max="${info.total}" value="${info.logged + info.skipped}"></progress></div>
-    <div class="session-grid"><section class="panel session-card">
-      ${item ? `<div class="session-exercise"><button class="exercise-thumb" type="button" data-action="current-details" aria-label="Detalhes do exercício">${equipmentImage(item) || icon('dumbbell')}</button>
-      <div><p class="eyebrow">Série ${index + 1} de ${item.sets}</p><h2>${esc(item.name)}</h2><p>Meta de ${esc(item.target)} repetições · ${esc(item.equipment || model.UNITS[item.unit])}</p></div>
-      ${glyph('info', 'Detalhes do exercício', 'current-details')}</div>
-      ${item.setup ? '<p class="setup-line">' + icon('settings') + ' ' + esc(item.setup) + '</p>' : ''}
-      <div class="prior"><span>Último treino · série ${index + 1}</span><strong>${prior ? number.format(prior.weight) + ' kg × ' + prior.reps : 'Sem registro'}</strong></div>
-      ${item.logs.length ? '<div class="recorded" aria-label="Séries registradas">' + item.logs.map((entry, i) => '<span>' + icon('check') + ' Série ' + (i + 1) + ' · ' + number.format(entry.weight) + ' kg × ' + entry.reps + '</span>').join('') + '</div>' : ''}
-      <form id="log-form" class="log-form">
-        <div class="log-fields">${numField('weight', 'Carga', model.UNITS[item.unit], draft.weight, 2, 9999)}
-        ${numField('reps', 'Repetições', 'repetições', draft.reps, 0, 999)}</div>
-        ${action('Concluir série', 'log', { style: 'primary full', iconName: 'check', type: 'submit' })}
-      </form>
-      <div class="button-row session-options">
-        ${action('Fazer depois', 'later')} ${item.alternative && !index ? action('Trocar hoje', 'swap') : ''} ${action('Pular hoje', 'skip')}
-      </div>` : `<div class="blank finish-state"><span class="tile-icon dark">${icon('check')}</span><h2>Ficha percorrida</h2><p>${info.logged} séries registradas${info.skipped ? ' e ' + info.skipped + ' puladas' : ''}.</p></div>`}
-      <div class="session-bottom">
-        ${session.undo ? action('Desfazer', 'undo', { style: 'ghost', iconName: 'undo' }) : ''}
-        ${action(info.logged ? 'Finalizar treino' : 'Cancelar sessão', 'finish', { style: item ? 'ghost' : 'dark' })}
-      </div></section>
-      <aside><section class="panel rest-card">
-        <span class="tile-icon neutral">${icon('clock')}</span><h2>Descanso</h2>
-        <div class="timer" data-timer="${state.active}" aria-live="off">${clockText(session.until)}</div>
-        <p class="rest-caption" id="rest-caption">${restCaption(session)}</p>
-        <div id="timer-actions" class="button-row" ${session.until > Date.now() ? '' : 'hidden'}>
-          ${action('+15 s', 'extend')} ${action('Encerrar', 'stop-rest')}
+    <div class="session-grid">
+      <div class="session-focus">
+        <section class="panel session-card">
+          ${item ? activeExercise(session, item) : `<div class="blank finish-state">
+            <span class="tile-icon dark">${icon('check')}</span><h2 id="current-title" tabindex="-1">Ficha percorrida</h2>
+            <p>${info.logged} séries registradas${info.skipped ? ' e ' + info.skipped + ' puladas' : ''}.</p></div>`}
+        </section>
+        <div class="session-bottom">
+          ${session.undo ? action('Desfazer', 'undo', { style: 'ghost', iconName: 'undo' }) : ''}
+          ${action(info.logged ? 'Finalizar treino' : 'Cancelar sessão', 'finish', { style: item ? 'ghost' : 'dark' })}
         </div>
-      </section></aside>
+      </div>
+      ${sessionList(session, item)}
     </div>`;
 }
 
@@ -311,8 +374,7 @@ function clockText(end) {
 }
 
 function restCaption(session) {
-  return session.until > Date.now() ? 'Próxima série de ' + model.current(session)?.name
-    : session.until ? 'Descanso terminado' : 'Inicia ao concluir uma série';
+  return session.until > Date.now() ? 'Descanso' : 'Descanso concluído';
 }
 
 function duoStrip() {
@@ -641,9 +703,15 @@ function actionSession(change, { reset = true, message = '' } = {}) {
       || model.current(person.session)?.logs.length !== item?.logs.length) throw new Error('Session changed');
     change(person.session, person, data);
   })) return false;
-  if (reset) draft = null;
+  if (reset && item) drafts.delete(item.runId);
+  if (!profile().session) drafts.clear();
   closeDialog();
   render();
+  if (profile().session && (reset || model.current(profile().session)?.runId !== item?.runId)) {
+    const card = document.querySelector('.session-card');
+    document.querySelector('#current-title').focus({ preventScroll: true });
+    if (card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
+  }
   if (message) toast(message);
   return true;
 }
@@ -670,7 +738,7 @@ function step(button) {
   const value = Math.max(field.id === 'weight' ? 0 : 1,
     Math.min(Number(field.dataset.max), Math.round((current + increment * Number(button.dataset.direction)) * 100) / 100));
   field.value = String(value).replace('.', ',');
-  draft[field.id] = field.value;
+  currentDraft()[field.id] = field.value;
 }
 
 const handlers = {
@@ -683,7 +751,7 @@ const handlers = {
       data.profileAccess.remembered = data.profileAccess.remembered.filter(index => index !== data.active);
     })) return;
     previewIndex = planIndex = null;
-    draft = null;
+    drafts.clear();
     closeDialog();
     switchTab('train');
   },
@@ -721,7 +789,7 @@ const handlers = {
       const plan = person.plans.find(entry => entry.id === id);
       if (plan) model.start(person, plan);
     })) {
-      draft = null;
+      drafts.clear();
       unlockAudio();
       render();
       window.scrollTo(0, 0);
@@ -763,14 +831,24 @@ const handlers = {
       other.next = 0;
     })) { closeDialog(); toast('Fichas copiadas.'); }
   },
-  queue: () => {
-    const session = profile().session;
-    openDialog('Exercícios desta sessão', '<div class="choice-list">' + session.items.map((item, i) =>
-      model.isPending(item) ? action(item.name + ' · ' + item.logs.length + '/' + item.sets, 'jump',
-        { data: 'data-index="' + i + '"' })
-        : '<p>' + esc(item.name) + (item.skipped ? ' · Pulado' : ' · Concluído') + '</p>').join('') + '</div>');
+  'show-sequence': () => {
+    const title = document.querySelector('#sequence-title');
+    title.focus({ preventScroll: true });
+    title.closest('.sequence').scrollIntoView({ block: 'nearest' });
   },
-  jump: (_, index) => { actionSession(session => { session.current = session.items[index].runId; }); },
+  jump: (_, index) => {
+    const target = profile().session.items[index];
+    if (!target || !model.isPending(target)) return;
+    actionSession(session => {
+      const next = session.items.find(item => item.runId === target.runId);
+      if (next && model.isPending(next)) session.current = next.runId;
+    }, { reset: false });
+  },
+  'session-details': (_, index) => {
+    const item = profile().session.items[index];
+    const logged = item.logs.map((entry, i) => 'Série ' + (i + 1) + ' · ' + number.format(entry.weight) + ' kg × ' + entry.reps);
+    openDialog(item.name, (logged.length ? '<p>' + logged.join('<br>') + '</p>' : '') + settingText(item));
+  },
   'current-details': () => {
     const item = model.current(profile().session);
     openDialog(item.name, settingText(item));
@@ -870,7 +948,7 @@ handlers['restore-confirm'] = () => {
   pendingBackup = null;
   planIndex = previewIndex = null;
   historyKey = '';
-  draft = null;
+  drafts.clear();
   announced.clear();
   closeDialog();
   switchTab('train');
@@ -893,9 +971,9 @@ document.addEventListener('change', event => {
   if (event.target.id === 'backup-file' && event.target.files[0]) readBackup(event.target.files[0]);
 });
 document.addEventListener('input', event => {
-  if (event.target.form?.id === 'log-form' && draft) {
+  if (event.target.form?.id === 'log-form') {
     event.target.setCustomValidity('');
-    draft[event.target.name] = event.target.value;
+    currentDraft()[event.target.name] = event.target.value;
   }
 });
 
@@ -974,7 +1052,7 @@ document.addEventListener('submit', async event => {
       }
     }
     unlockAudio();
-    actionSession(session => model.logSet(session, weight, reps), { message: 'Série registrada.' });
+    actionSession(session => model.logSet(session, weight, reps));
     return;
   }
   if (kind === 'swap') {
@@ -1111,7 +1189,7 @@ window.addEventListener('storage', event => {
     previewIndex = planIndex = null;
     historyKey = '';
     if (viewedProfile !== sharedProfile()) viewedProfile = null;
-    draft = null;
+    drafts.clear();
     closeDialog();
     render();
   } catch { /* Ignore invalid data from another tab. */ }

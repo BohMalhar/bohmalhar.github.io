@@ -2,6 +2,8 @@
 
 App de musculação em português para dois perfis. Abra [BohMalhar](https://bohmalhar.github.io/), personalize os perfis no topo e ajuste as fichas A/B/C na aba **Fichas**. As fichas iniciais são exemplos editáveis. **Treinar em dupla** permite alternar o registro no mesmo aparelho, com sessões e relógios individuais.
 
+Em **Treinar**, confira a sequência antes de começar. Durante o treino, toque na foto para ampliar o equipamento e ver os ajustes. A lista mostra quantas séries você fez de cada exercício. Se o aparelho estiver ocupado, toque em outro exercício pendente para mudar a ordem de execução. Ao voltar pela lista, a carga e as repetições digitadas continuam nos campos enquanto você estiver no mesmo perfil e com o app aberto. Toque em **Concluir série** para salvar.
+
 Cada exercício da ficha inicial tem uma imagem ilustrativa do tipo de equipamento. Em **Fichas**, abra a ficha e toque no exercício para escolher outra referência ou anexar sua própria foto do aparelho. A aba **Evolução** acompanha peso corporal, meta em kg, frequência, calendário e cargas por exercício.
 
 Na tela de entrada, toque na figurinha da Su ou do Guilherme para entrar no perfil. O navegador lembra a seleção. **Sair da minha conta** volta à tela de entrada e preserva os registros. Em **Evolução → Compartilhamento**, cada pessoa pode liberar sua evolução para consulta pelo outro perfil neste aparelho. A consulta mantém o perfil ativo.
